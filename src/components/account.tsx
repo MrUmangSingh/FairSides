@@ -169,7 +169,8 @@ export function AccountMenu({ me }: { me: Player }) {
         onClick={() => setOpen((o) => !o)}
       >
         <Avatar player={me} src={account?.avatar ?? null} />
-        <span className="max-w-[9rem] truncate">{me.name}</span>
+        {/* A phone's header has room for the avatar only; the name is still read out. */}
+        <span className="max-w-[9rem] truncate max-sm:sr-only">{me.name}</span>
         <svg viewBox="0 0 12 12" className={`size-3 opacity-60 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden>
           <path d="m2.5 4.5 3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
         </svg>

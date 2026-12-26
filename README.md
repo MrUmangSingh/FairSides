@@ -97,4 +97,9 @@ Authentication → Sign In / Providers:
 - **Balancing runs in the host's browser**, not on the server. The database only accepts team
   changes from the host, so players can't tamper, but a host could bypass the algorithm (they
   are allowed to edit teams by hand anyway).
-- **Private matches** are hidden from the list but readable by anyone who has the link.
+- **Private matches** are only listed to the host, the squad and the referee; the database hides
+  them from everyone else (`supabase/migrations/0005_private_matches_and_stats.sql`). Anyone with
+  the link can still open one, through the `match_by_link` function. They get no live updates until
+  they join, so their page asks again every 30 seconds.
+- **Played matches** move to the "Past" filter two hours after their last minute, going by the
+  kick-off time and length. Nothing in the database marks them as finished yet.

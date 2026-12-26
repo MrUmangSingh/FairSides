@@ -3,34 +3,36 @@
 import { PageLoader } from "@/components/page-loader";
 import Link from "next/link";
 import { useState } from "react";
+import { useNow } from "@/components/referee-bits";
+import { matchOver } from "@/lib/domain/schedule";
 import type { Match } from "@/lib/domain/types";
 import { formatFee, formatWhen } from "@/lib/format";
-import { joinedOf, useHydrated, useStore, waitlistOf } from "@/lib/store";
+import { isIn, joinedOf, useHydrated, useStore, waitlistOf } from "@/lib/store";
 
-type Filter = "all" | "mine" | "small" | "large";
+// Every filter but "past" is about matches still to come.
+type Filter = "upcoming" | "mine" | "small" | "large" | "past";
 const FILTERS: { id: Filter; label: string }[] = [
-  { id: "all", label: "All" },
+  { id: "upcoming", label: "Upcoming" },
   { id: "mine", label: "My matches" },
   { id: "small", label: "Up to 6-a-side" },
   { id: "large", label: "7-a-side and up" },
+  { id: "past", label: "Past" },
 ];
+
+const EMPTY: Record<Filter, [title: string, hint: string]> = {
+  upcoming: [
+    "No upcoming matches",
+    "Create one — pick a venue, a time and a team size, then share it with your group.",
+  ],
+  mine: ["You're not in any upcoming matches", "Join one, or create a match of your own."],
+  small: ["No matches fit this filter", "Try a different filter, or create a match of your own."],
+  large: ["No matches fit this filter", "Try a different filter, or create a match of your own."],
+  past: ["No past matches yet", "Matches move here once they've been played."],
+};
 
 export function MatchesScreen() {
   const hydrated = useHydrated();
-  const { userId, matches } = useStore();
-  const [filter, setFilter] = useState<Filter>("all");
-
-  const visible = matches
-    .filter((m) => m.status !== "cancelled")
-    // Private matches only show to people already in them; others need the link.
-    .filter((m) => m.visibility === "public" || m.participants.some((p) => p.userId === userId))
-    .filter((m) => {
-      if (filter === "mine") return m.participants.some((p) => p.userId === userId);
-      if (filter === "small") return m.perSide <= 6;
-      if (filter === "large") return m.perSide >= 7;
-      return true;
-    })
-    .toSorted((x, y) => x.datetime.localeCompare(y.datetime));
+  const [filter, setFilter] = useState<Filter>("upcoming");
 
   return (
     <div className="mx-auto max-w-4xl px-5 py-8">
@@ -54,34 +56,58 @@ export function MatchesScreen() {
         <div className="mt-8">
           <PageLoader label="Loading matches" compact />
         </div>
-      ) : visible.length === 0 ? (
-        <div className="chalk-rule mt-8 pt-8">
-          <p className="font-display text-2xl font-semibold">
-            {matches.length === 0 ? "No matches yet" : "No matches fit this filter"}
-          </p>
-          <p className="mt-2 max-w-md text-chalk-dim">
-            {matches.length === 0
-              ? "Create the first one — pick a venue, a time and a team size, then share it with your group."
-              : "Try a different filter, or create a match of your own."}
-          </p>
-        </div>
       ) : (
-        <ul className="mt-8">
-          {visible.map((m) => (
-            <MatchRow key={m.id} match={m} userId={userId} />
-          ))}
-        </ul>
+        <MatchList filter={filter} />
       )}
     </div>
   );
 }
 
-function MatchRow({ match: m, userId }: { match: Match; userId: string | null }) {
+/** Its own component so the clock is only read in the browser, once the matches have loaded. */
+function MatchList({ filter }: { filter: Filter }) {
+  const { userId, matches } = useStore();
+  const now = useNow(true, 60_000);
+  const past = filter === "past";
+
+  const visible = matches
+    .filter((m) => m.status !== "cancelled" && matchOver(m, now) === past)
+    // Private matches only show to people already in them; others need the link.
+    .filter((m) => m.visibility === "public" || isIn(m, userId))
+    .filter((m) => {
+      if (filter === "mine") return isIn(m, userId);
+      if (filter === "small") return m.perSide <= 6;
+      if (filter === "large") return m.perSide >= 7;
+      return true;
+    })
+    // The next match first; among past ones, the latest first.
+    .toSorted((x, y) => x.datetime.localeCompare(y.datetime) * (past ? -1 : 1));
+
+  if (visible.length === 0) {
+    const [title, hint] = EMPTY[filter];
+    return (
+      <div className="chalk-rule mt-8 pt-8">
+        <p className="font-display text-2xl font-semibold">{title}</p>
+        <p className="mt-2 max-w-md text-chalk-dim">{hint}</p>
+      </div>
+    );
+  }
+  return (
+    <ul className="mt-8">
+      {visible.map((m) => (
+        <MatchRow key={m.id} match={m} userId={userId} past={past} />
+      ))}
+    </ul>
+  );
+}
+
+function MatchRow({ match: m, userId, past }: { match: Match; userId: string | null; past: boolean }) {
   const joined = joinedOf(m).length;
   const waiting = waitlistOf(m).length;
   const mine = m.participants.find((p) => p.userId === userId);
-  const state =
-    m.status === "locked"
+  const refereeing = userId !== null && m.refereeId === userId;
+  const state = past
+    ? "Played"
+    : m.status === "locked"
       ? "Teams locked"
       : joined >= m.maxPlayers
         ? waiting > 0
@@ -109,7 +135,15 @@ function MatchRow({ match: m, userId }: { match: Match; userId: string | null })
             {joined} of {m.maxPlayers} joined
           </span>
           <span className="block text-chalk-dim">
-            {mine ? (mine.status === "joined" ? "You're in" : "You're on the waitlist") : state}
+            {past
+              ? state
+              : refereeing
+                ? "You're refereeing"
+                : mine
+                  ? mine.status === "joined"
+                    ? "You're in"
+                    : "You're on the waitlist"
+                  : state}
           </span>
         </span>
       </Link>

@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { rememberReturn } from "@/lib/return-to";
 
 export function NeedsProfile({ action }: { action: string }) {
   return (
@@ -8,7 +11,7 @@ export function NeedsProfile({ action }: { action: string }) {
         You need a profile to {action}. It takes about a minute: your name, your position and six
         sliders.
       </p>
-      <Link href="/profile" className="btn mt-6">
+      <Link href="/profile" className="btn mt-6" onClick={() => rememberReturn(window.location.pathname)}>
         Create profile
       </Link>
     </div>

@@ -17,16 +17,16 @@ import {
 import { clockMs, formatClock, hasStarted, isSecondYellow, sideOf, summarise, tallyOf, type Summary } from "@/lib/domain/referee";
 import type { EventKind, Match, Player, Side } from "@/lib/domain/types";
 import { useRefereeSettings, whistle } from "@/lib/referee-settings";
-import { actions, useHydrated, useStore } from "@/lib/store";
+import { actions, useHydrated, useMatch, useStore } from "@/lib/store";
 import { unlockWhistle } from "@/lib/whistle";
 
 export function RefereeScreen({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const hydrated = useHydrated();
-  const { userId, players, matches } = useStore();
-  const match = matches.find((m) => m.id === id);
+  const { userId, players } = useStore();
+  const { match, looking } = useMatch(id);
 
-  if (!hydrated) return <PageLoader label="Loading referee view" />;
+  if (!hydrated || looking) return <PageLoader label="Loading referee view" />;
 
   if (!match || match.refereeId !== userId || !userId) {
     return (

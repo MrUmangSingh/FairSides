@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { AccountMenu } from "@/components/account";
+import { rememberReturn } from "@/lib/return-to";
 import { useStore } from "@/lib/store";
 
 export function SiteHeader() {
@@ -10,7 +11,7 @@ export function SiteHeader() {
 
   return (
     <header className="sticky top-0 z-40 h-[4.5rem] border-b border-white/5 bg-turf/55 backdrop-blur-xl">
-      <div className="mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-4 px-5">
+      <div className="mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-5">
       <Link href="/" className="flex items-center gap-2.5" aria-label="Fairsides home">
         <span aria-hidden className="flex">
           <span className="size-4 rounded-full bg-bib-a" />
@@ -28,8 +29,19 @@ export function SiteHeader() {
         {me ? (
           <AccountMenu me={me} />
         ) : (
-          <Link href="/profile" className="btn btn-line btn-sm">
-            {cloud && ready && !signedIn ? "Sign in" : "Create profile"}
+          <Link
+            href="/profile"
+            className="btn btn-line btn-sm"
+            onClick={() => rememberReturn(window.location.pathname)}
+          >
+            {cloud && ready && !signedIn ? (
+              "Sign in"
+            ) : (
+              <span>
+                <span className="max-sm:sr-only">Create </span>
+                <span className="max-sm:capitalize">profile</span>
+              </span>
+            )}
           </Link>
         )}
       </nav>

@@ -1,4 +1,4 @@
-import { STAT_KEYS, type Adjustment, type Player, type Position, type RatingBook, type Stats } from "./types";
+import { STAT_KEYS, type Adjustment, type Player, type Position, type RatingBook, type StatKey, type Stats } from "./types";
 
 const mean = (...xs: number[]) => xs.reduce((s, x) => s + x, 0) / xs.length;
 
@@ -26,6 +26,25 @@ export const attack = (p: Player) => mean(p.stats.shooting, p.stats.dribbling, p
 export const defense = (p: Player) => mean(p.stats.defending, p.stats.defending, p.stats.stamina);
 
 export const clampStat = (n: number) => Math.max(1, Math.min(99, Math.round(n)));
+
+/** An average player: what a missing or unreadable rating counts as. */
+const AVERAGE = 50;
+const cleanStat = (n: unknown) => (typeof n === "number" && Number.isFinite(n) ? clampStat(n) : AVERAGE);
+
+/**
+ * Stats from outside the app, made safe to calculate with. One player with a stat
+ * missing would otherwise turn both teams' totals into NaN and leave no split to pick.
+ */
+export function cleanStats(raw: unknown): Stats {
+  const from = (raw ?? {}) as Partial<Record<StatKey, unknown>>;
+  return Object.fromEntries(STAT_KEYS.map((k) => [k, cleanStat(from[k])])) as Stats;
+}
+
+/** The same for a host's rating of a player. */
+export function cleanRating(raw: unknown): Adjustment {
+  const from = (raw ?? {}) as { stats?: unknown; gk?: unknown; once?: unknown };
+  return { stats: cleanStats(from.stats), gk: cleanStat(from.gk), ...(from.once ? { once: true } : {}) };
+}
 
 /** The player as the host rates them for this match; the profile itself is untouched. */
 export function withAdjustment(p: Player, adj: Adjustment | undefined): Player {

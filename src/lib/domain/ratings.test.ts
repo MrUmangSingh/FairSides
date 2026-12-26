@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { defense, OVR_WEIGHTS, ovrFor, sameRating, savedNotUsed, shiftToOvr, toSaved, withSaved } from "./ratings";
+import { balanceTeams } from "./balance";
+import {
+  cleanRating,
+  cleanStats,
+  defense,
+  OVR_WEIGHTS,
+  ovrFor,
+  sameRating,
+  savedNotUsed,
+  shiftToOvr,
+  toSaved,
+  withSaved,
+} from "./ratings";
+import { SAMPLE_PLAYERS } from "./samples";
 import { STAT_KEYS, type Adjustment, type Player, type Position } from "./types";
 
 const OUTFIELD: Position[] = ["FWD", "MID", "DEF"];
@@ -14,6 +27,28 @@ const player = (pos: Position, stats = base): Player => ({
   foot: "right",
   canGk: false,
   playstyle: "balanced",
+});
+
+describe("ratings from outside the app", () => {
+  it("leaves good stats alone", () => {
+    expect(cleanStats(base)).toEqual(base);
+    expect(cleanRating({ stats: base, gk: 40, once: true })).toEqual({ stats: base, gk: 40, once: true });
+  });
+
+  it("fills in missing or unreadable stats and pulls the rest into range", () => {
+    const stats = cleanStats({ pace: 80, stamina: "70", shooting: null, passing: 9999, dribbling: -5 });
+    expect(stats).toEqual({ pace: 80, stamina: 50, shooting: 50, passing: 99, dribbling: 1, defending: 50 });
+    for (const junk of [null, undefined, 1, "x", []]) {
+      expect(STAT_KEYS.every((k) => cleanStats(junk)[k] === 50)).toBe(true);
+      expect(cleanRating(junk).gk).toBe(50);
+    }
+  });
+
+  it("a broken profile no longer stops the teams being made", () => {
+    const broken = { ...SAMPLE_PLAYERS[0], stats: cleanStats({ pace: 80 }) };
+    const teams = balanceTeams([broken, ...SAMPLE_PLAYERS.slice(1, 12)], { perSide: 6 });
+    expect([teams.a.length, teams.b.length]).toEqual([6, 6]);
+  });
 });
 
 describe("overall rating", () => {

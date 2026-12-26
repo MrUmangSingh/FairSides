@@ -3,7 +3,8 @@
 import { toPng } from "html-to-image";
 import { PageLoader } from "@/components/page-loader";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { AccountPanel } from "@/components/account";
 import { PlayerCard } from "@/components/player-card";
 import { SignIn } from "@/components/sign-in";
@@ -18,6 +19,7 @@ import {
   type Position,
   type Stats,
 } from "@/lib/domain/types";
+import { forgetReturn, useReturnTo } from "@/lib/return-to";
 import { actions, useHydrated, useStore } from "@/lib/store";
 
 const POSITIONS: Position[] = ["GK", "DEF", "MID", "FWD"];
@@ -35,7 +37,19 @@ const STAT_HELP: Record<keyof Stats, string> = {
 export function ProfileScreen() {
   const hydrated = useHydrated();
   const { userId, players, cloud, signedIn } = useStore();
-  const [revealed, setRevealed] = useState(false);
+  const router = useRouter();
+  const returnTo = useReturnTo();
+  // "saved" shows the finished card; "editing" is choosing to change it again from there.
+  const [stage, setStage] = useState<"saved" | "editing" | null>(null);
+
+  // Signed in on the way to a match, and they already had a card: nothing to do here.
+  const passingThrough = hydrated && returnTo !== null && stage === null && Boolean(userId && players[userId]);
+  useEffect(() => {
+    if (!passingThrough || !returnTo) return;
+    forgetReturn();
+    router.replace(returnTo);
+  }, [passingThrough, returnTo, router]);
+
   if (!hydrated) return <PageLoader label="Loading your profile" />;
   if (cloud && !signedIn) return <SignIn />;
 
@@ -43,11 +57,12 @@ export function ProfileScreen() {
   // Switching between profiles is a local-only convenience; with accounts you sign out instead.
   const others = cloud ? [] : Object.values(players).filter((p) => !p.sample && p.id !== userId);
   // Remount the form when the signed-in player changes so it starts from their numbers.
-  if (revealed && me) return <CardReveal me={me} onEdit={() => setRevealed(false)} />;
-  return <ProfileForm key={userId ?? "new"} me={me} others={others} cloud={cloud} onSaved={() => setRevealed(true)} />;
+  if (passingThrough) return <PageLoader label="Taking you back" />;
+  if (stage === "saved" && me) return <CardReveal me={me} returnTo={returnTo} onEdit={() => setStage("editing")} />;
+  return <ProfileForm key={userId ?? "new"} me={me} others={others} cloud={cloud} onSaved={() => setStage("saved")} />;
 }
 
-function CardReveal({ me, onEdit }: { me: Player; onEdit: () => void }) {
+function CardReveal({ me, returnTo, onEdit }: { me: Player; returnTo: string | null; onEdit: () => void }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -91,9 +106,19 @@ function CardReveal({ me, onEdit }: { me: Player; onEdit: () => void }) {
           whenever your game changes.
         </p>
         <div className="mt-8 flex flex-wrap gap-3">
-          <Link href="/matches" className="btn">
-            Find a match
-          </Link>
+          {returnTo === "/matches/new" ? (
+            <Link href={returnTo} className="btn" onClick={forgetReturn}>
+              Create your match
+            </Link>
+          ) : returnTo ? (
+            <Link href={returnTo} className="btn" onClick={forgetReturn}>
+              Back to the match
+            </Link>
+          ) : (
+            <Link href="/matches" className="btn">
+              Find a match
+            </Link>
+          )}
           <button type="button" className="btn btn-line" onClick={onEdit}>
             Edit profile
           </button>

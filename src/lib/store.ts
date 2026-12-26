@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import * as cloud from "./cloud";
 import { SAMPLE_PLAYERS } from "./domain/samples";
 import { ovr, sameRating, savedNotUsed, toSaved, withAdjustment, withSaved } from "./domain/ratings";
@@ -55,6 +55,10 @@ export interface State {
   ready: boolean;
   /** The last thing that failed to save, in plain words. */
   error: string | null;
+  /** Cloud only: private matches this person isn't in, opened by their link. */
+  byLink: string[];
+  /** Cloud only: links that turned out to lead to no match. */
+  missing: string[];
 }
 
 const EMPTY: State = {
@@ -67,6 +71,8 @@ const EMPTY: State = {
   account: null,
   ready: !CLOUD,
   error: null,
+  byLink: [],
+  missing: [],
 };
 
 let cache: State = EMPTY;
@@ -145,6 +151,8 @@ let generation = 0;
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let started = false;
+/** Matches opened by link in this tab. Private ones are only sent to people who ask for them by id. */
+const linked = new Set<string>();
 
 const message = (e: unknown) => (e instanceof Error && e.message ? e.message : "Something went wrong. Try again.");
 
@@ -161,7 +169,7 @@ async function refresh() {
   if (unsent()) return refreshSoon(400);
   const mine = ++generation;
   try {
-    const snap = await cloud.fetchAll();
+    const snap = await cloud.fetchAll(linked);
     if (mine !== generation) return;
     if (unsent()) return refreshSoon(400);
     authId = snap.authId;
@@ -177,9 +185,11 @@ async function refresh() {
       account: snap.account,
       ready: true,
       error: cache.error,
+      byLink: snap.byLink,
+      missing: snap.missing,
     });
   } catch (e) {
-    write({ ...cache, ready: true, error: `Could not load matches: ${message(e)}` });
+    write({ ...cache, ready: true, missing: [...linked], error: `Could not load matches: ${message(e)}` });
   }
 }
 
@@ -304,6 +314,36 @@ function subscribe(listener: () => void) {
 
 export function useStore(): State {
   return useSyncExternalStore(subscribe, read, () => EMPTY);
+}
+
+/** Nobody is sent live updates for a private match they aren't in, so its page asks again this often. */
+const LINK_REFRESH_MS = 30_000;
+
+/**
+ * The match a page is about. `looking` is true while a link's match is still being
+ * fetched, so the page can wait before saying there isn't one.
+ */
+export function useMatch(id: string): { match: Match | undefined; looking: boolean } {
+  const { matches, ready, missing, byLink } = useStore();
+  const match = matches.find((m) => m.id === id);
+  const looking = CLOUD && ready && !match && !missing.includes(id);
+  const outsider = byLink.includes(id);
+
+  useEffect(() => {
+    if (!CLOUD) return;
+    linked.add(id);
+    if (looking) refreshSoon(0);
+  }, [id, looking]);
+
+  useEffect(() => {
+    if (!outsider) return;
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") refreshSoon(0);
+    }, LINK_REFRESH_MS);
+    return () => clearInterval(t);
+  }, [outsider]);
+
+  return { match, looking };
 }
 
 /** False during server render and hydration, and until the data has loaded. */
@@ -798,6 +838,11 @@ export function canReferee(m: Match, playerId: string): boolean {
   if (m.status === "open") return true;
   return m.status === "locked" && !m.participants.some((p) => p.userId === playerId);
 }
+
+/** Hosting, playing, waiting or refereeing: the people a private match is listed for. */
+export const isIn = (m: Match, playerId: string | null) =>
+  playerId !== null &&
+  (m.hostId === playerId || m.refereeId === playerId || m.participants.some((p) => p.userId === playerId));
 
 export const joinedOf = (m: Match) =>
   m.participants.filter((p) => p.status === "joined").toSorted((x, y) => x.joinedAt - y.joinedAt);
