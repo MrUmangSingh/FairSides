@@ -4,6 +4,7 @@ import { PageLoader } from "@/components/page-loader";
 import Link from "next/link";
 import { use, useEffect, useRef, useState } from "react";
 import { TEAM_NAMES } from "@/components/balance-meter";
+import { ResultBoard, ScoreForm } from "@/components/full-time";
 import { GearIcon, RefereeSettingsPanel, WhistleIcon } from "@/components/referee-settings-panel";
 import {
   BallIcon,
@@ -15,6 +16,7 @@ import {
   useNow,
 } from "@/components/referee-bits";
 import { clockMs, formatClock, hasStarted, isSecondYellow, sideOf, summarise, tallyOf, type Summary } from "@/lib/domain/referee";
+import { canFinish } from "@/lib/domain/result";
 import type { EventKind, Match, Player, Side } from "@/lib/domain/types";
 import { useRefereeSettings, whistle } from "@/lib/referee-settings";
 import { actions, useHydrated, useMatch, useStore } from "@/lib/store";
@@ -53,7 +55,10 @@ function RefereeDesk({ match, players }: { match: Match; players: Record<string,
   const teams = match.status === "locked" ? match.teams : null;
   const [announce, setAnnounce] = useState("");
   const [showSettings, setShowSettings] = useState(false);
+  const [ending, setEnding] = useState(false);
   const settings = useRefereeSettings();
+  const ended = match.status === "completed";
+  const finishable = canFinish(match, useNow(true, 60_000));
 
   function record(kind: EventKind, side: Side | null, playerId: string | null) {
     actions.recordEvent(match.id, kind, side, playerId);
@@ -79,29 +84,47 @@ function RefereeDesk({ match, players }: { match: Match; players: Record<string,
       </Link>
       <div className="mt-3 flex items-center gap-3">
         <h1 className="flex-1 text-3xl sm:text-4xl">Referee</h1>
-        <button
-          type="button"
-          className="btn btn-line btn-sm gap-2"
-          aria-expanded={showSettings}
-          aria-controls="ref-settings"
-          onClick={() => setShowSettings((v) => !v)}
-        >
-          <GearIcon className="size-4" /> Settings
-        </button>
+        {ended ? null : (
+          <button
+            type="button"
+            className="btn btn-line btn-sm gap-2"
+            aria-expanded={showSettings}
+            aria-controls="ref-settings"
+            onClick={() => setShowSettings((v) => !v)}
+          >
+            <GearIcon className="size-4" /> Settings
+          </button>
+        )}
       </div>
       <p className="mt-1 text-chalk-dim">
         {match.title}, {match.venue}
       </p>
 
-      {showSettings ? (
+      {showSettings && !ended ? (
         <div id="ref-settings">
           <RefereeSettingsPanel minutes={match.minutes} onClose={() => setShowSettings(false)} />
         </div>
       ) : null}
 
-      <MatchClock match={match} />
+      {ended ? (
+        <ResultBoard match={match} players={players} userId={match.refereeId} />
+      ) : (
+        <MatchClock match={match} />
+      )}
 
-      {teams ? (
+      {finishable ? (
+        ending ? (
+          <div className="panel mt-4 p-5">
+            <ScoreForm match={match} onDone={() => setEnding(false)} />
+          </div>
+        ) : (
+          <button type="button" className="btn btn-line mt-4 w-full" onClick={() => setEnding(true)}>
+            Full time
+          </button>
+        )
+      ) : null}
+
+      {ended ? null : teams ? (
         <>
           <section aria-label="Score" className="mt-4 grid grid-cols-2 gap-3">
             {(["a", "b"] as const).map((side) => (
@@ -371,7 +394,11 @@ function Timeline({ match, name }: { match: Match; name: (id: string) => string 
         Match events
       </h2>
       {newestFirst.length === 0 ? (
-        <p className="mt-2 text-chalk-dim">Goals and cards appear here as you record them. Everyone in the match sees them live.</p>
+        <p className="mt-2 text-chalk-dim">
+          {match.status === "completed"
+            ? "No goals or cards were recorded."
+            : "Goals and cards appear here as you record them. Everyone in the match sees them live."}
+        </p>
       ) : (
         <ol className="mt-2">
           {newestFirst.map((e) => (
@@ -379,13 +406,15 @@ function Timeline({ match, name }: { match: Match; name: (id: string) => string 
               <span className="w-10 shrink-0 font-display text-base font-bold tabular-nums">{minuteLabel(e.minute)}</span>
               <EventIcon kind={e.kind} secondYellow={isSecondYellow(match.events, e)} />
               <span className="min-w-0 flex-1">{describeEvent(e, match.events, name)}</span>
-              <button
-                type="button"
-                className="text-chalk-dim underline underline-offset-4 hover:text-chalk"
-                onClick={() => actions.removeEvent(match.id, e.id)}
-              >
-                Remove
-              </button>
+              {match.status === "completed" ? null : (
+                <button
+                  type="button"
+                  className="text-chalk-dim underline underline-offset-4 hover:text-chalk"
+                  onClick={() => actions.removeEvent(match.id, e.id)}
+                >
+                  Remove
+                </button>
+              )}
             </li>
           ))}
         </ol>

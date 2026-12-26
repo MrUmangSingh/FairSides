@@ -4,6 +4,7 @@ import { PageLoader } from "@/components/page-loader";
 import Link from "next/link";
 import { use, useState } from "react";
 import { BalanceMeter, TEAM_NAMES } from "@/components/balance-meter";
+import { ResultBoard, ScoreForm } from "@/components/full-time";
 import { MatchSettings } from "@/components/match-settings";
 import { RatingPanel, RatingTag } from "@/components/rating-panel";
 import { RefereeSection, useNow } from "@/components/referee-bits";
@@ -12,6 +13,7 @@ import { TeamEditor } from "@/components/team-editor";
 import { TeamStage } from "@/components/team-stage";
 import { balanceTeams } from "@/lib/domain/balance";
 import { ovr, withAdjustment } from "@/lib/domain/ratings";
+import { canFinish } from "@/lib/domain/result";
 import { rotationSchedule } from "@/lib/domain/rotation";
 import { matchOver } from "@/lib/domain/schedule";
 import { ODD_MODES, type Adjustment, type LogEntry, type Match, type OddMode, type Player } from "@/lib/domain/types";
@@ -52,7 +54,9 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
   const waiting = lookup(waitlistOf(match).map((p) => p.userId));
   const isHost = match.hostId === userId;
   const mine = match.participants.find((p) => p.userId === userId);
-  const locked = match.status === "locked";
+  const ended = match.status === "completed";
+  // The teams are settled from locking on, including after full time.
+  const locked = match.status === "locked" || ended;
   const cancelled = match.status === "cancelled";
   const over = matchOver(match, now);
   const placesLeft = match.maxPlayers - joined.length;
@@ -66,7 +70,7 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
       <header className="grid gap-6 lg:grid-cols-[1fr_auto] lg:items-end">
         <div>
           <p className="text-sm text-chalk-dim">
-            {cancelled ? "Cancelled" : over ? "Played" : locked ? "Teams locked" : "Open for players"}
+            {cancelled ? "Cancelled" : ended ? "Full time" : over ? "Played" : locked ? "Teams locked" : "Open for players"}
             {match.visibility === "private" ? ", private" : ""}
             {isHost ? ", you're the host" : ""}
           </p>
@@ -78,7 +82,7 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
             {formatSize(match.perSide)}, {formatFee(match.fee).toLowerCase()}
           </p>
         </div>
-        {cancelled ? null : over ? (
+        {cancelled || ended ? null : over ? (
           <p className="text-sm text-chalk-dim">This match has been played.</p>
         ) : match.refereeId && match.refereeId === userId ? (
           <p className="font-semibold">You&apos;re refereeing</p>
@@ -89,13 +93,19 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
 
       {cancelled || over ? null : <ShareMatch match={match} placesLeft={placesLeft} />}
 
-      <PlaceCounter joined={joined.length} max={match.maxPlayers} needed={over ? 0 : match.minPlayers} />
+      <ResultBoard match={match} players={players} userId={userId} />
 
-      {isHost && !cancelled ? <HostBar match={match} joined={joined} players={players} /> : null}
+      {ended ? null : (
+        <PlaceCounter joined={joined.length} max={match.maxPlayers} needed={over ? 0 : match.minPlayers} />
+      )}
+
+      {isHost && !cancelled && !ended ? (
+        <HostBar match={match} joined={joined} players={players} over={over} finishable={canFinish(match, now)} />
+      ) : null}
 
       <RefereeSection match={match} players={players} userId={userId} over={over} />
 
-      <div className="mt-12 grid gap-12">
+      <div className="mt-12 grid grid-cols-1 gap-12">
         <section aria-labelledby="teams-heading">
           <h2 id="teams-heading" className="text-2xl">
             Teams
@@ -129,7 +139,7 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
         </section>
 
         {teams ? (
-          <section aria-label="Balance and line-ups" className="grid gap-10 lg:grid-cols-[minmax(0,21rem)_1fr]">
+          <section aria-label="Balance and line-ups" className="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,21rem)_1fr]">
             <div className="grid content-start gap-6 lg:sticky lg:top-24 lg:self-start">
               <div className="panel p-5">
                 <BalanceMeter
@@ -144,7 +154,7 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
               {editing ? (
                 <TeamEditor matchId={match.id} teams={teams} lookup={lookup} pins={match.pins} adjustments={match.adjustments} />
               ) : (
-                <div className="grid gap-8 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-8 sm:grid-cols-2">
                   <TeamList title={TEAM_NAMES.a} swatch="bg-bib-a" players={lookup(teams.a)} {...tags} />
                   <TeamList title={TEAM_NAMES.b} swatch="bg-bib-b" players={lookup(teams.b)} {...tags} />
                   {joker ? (
@@ -261,8 +271,24 @@ function PlaceCounter({ joined, max, needed }: { joined: number; max: number; ne
   );
 }
 
-function HostBar({ match, joined, players }: { match: Match; joined: Player[]; players: Record<string, Player> }) {
-  const [editing, setEditing] = useState(false);
+function HostBar({
+  match,
+  joined,
+  players,
+  over,
+  finishable,
+}: {
+  match: Match;
+  joined: Player[];
+  players: Record<string, Player>;
+  /** Its time has passed, whether or not anyone called full time. */
+  over: boolean;
+  /** It has kicked off with locked teams, so it can be ended. */
+  finishable: boolean;
+}) {
+  const [open, setOpen] = useState<"settings" | "score" | null>(null);
+  const editing = open === "settings";
+  const scoring = open === "score" && finishable;
   const locked = match.status === "locked";
   const emptyPlaces = match.maxPlayers - joined.length;
   const pinned = Object.keys(match.pins).length;
@@ -283,9 +309,25 @@ function HostBar({ match, joined, players }: { match: Match; joined: Player[]; p
       <h2 className="font-sans text-sm font-semibold text-chalk-dim">Host controls</h2>
       <div className="mt-3 flex flex-wrap gap-3">
         {locked ? (
-          <button type="button" className="btn" onClick={() => actions.unlock(match.id)}>
-            Unlock teams
-          </button>
+          <>
+            {finishable ? (
+              <button
+                type="button"
+                className="btn"
+                aria-expanded={scoring}
+                onClick={() => setOpen(scoring ? null : "score")}
+              >
+                {over ? "Add final score" : "Full time"}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={finishable ? "btn btn-line" : "btn"}
+              onClick={() => actions.unlock(match.id)}
+            >
+              Unlock teams
+            </button>
+          </>
         ) : (
           <>
             <button type="button" className="btn" onClick={generate} disabled={joined.length < 2}>
@@ -309,7 +351,7 @@ function HostBar({ match, joined, players }: { match: Match; joined: Player[]; p
           type="button"
           className="btn btn-line"
           aria-expanded={editing}
-          onClick={() => setEditing((v) => !v)}
+          onClick={() => setOpen(editing ? null : "settings")}
         >
           {editing ? "Close settings" : `Edit match (${match.perSide}v${match.perSide})`}
         </button>
@@ -329,7 +371,16 @@ function HostBar({ match, joined, players }: { match: Match; joined: Player[]; p
         </p>
       ) : null}
 
-      {editing ? <MatchSettings match={match} players={players} onDone={() => setEditing(false)} /> : null}
+      {over && !locked ? (
+        <p className="field-hint">Played it? Lock the teams, then you can add the final score.</p>
+      ) : null}
+
+      {scoring ? (
+        <div className="chalk-rule mt-5 pt-5">
+          <ScoreForm match={match} onDone={() => setOpen(null)} />
+        </div>
+      ) : null}
+      {editing ? <MatchSettings match={match} players={players} onDone={() => setOpen(null)} /> : null}
 
       {locked ? null : (
         <div className="chalk-rule mt-5 pt-4">
