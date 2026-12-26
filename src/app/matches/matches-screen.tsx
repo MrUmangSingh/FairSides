@@ -122,7 +122,7 @@ function MatchRow({ match: m, userId, past }: { match: Match; userId: string | n
     <li className="chalk-rule">
       <Link
         href={`/matches/${m.id}`}
-        className="grid gap-x-6 gap-y-1 py-5 hover:bg-chalk/5 sm:grid-cols-[5.5rem_1fr_auto] sm:items-center sm:px-3"
+        className="grid gap-x-6 gap-y-1 py-5 hover:bg-chalk/5 sm:grid-cols-[8rem_1fr_auto] sm:items-center sm:px-3"
       >
         <span className="font-display text-3xl font-bold leading-none">
           {m.perSide}v{m.perSide}

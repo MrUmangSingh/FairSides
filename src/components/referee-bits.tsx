@@ -167,6 +167,7 @@ export function RefereeSection({
   const referee = match.refereeId ? players[match.refereeId] : null;
   const isRef = Boolean(userId) && match.refereeId === userId;
   const isHost = match.hostId === userId;
+  const cancelled = match.status === "cancelled";
   const active = match.status === "open" || match.status === "locked";
   const showBoard = hasStarted(match.clock) || match.events.length > 0;
   // Once the match has ended, the result board has all of this.
@@ -186,15 +187,17 @@ export function RefereeSection({
           </h2>
           <p className="mt-1 text-sm text-chalk-dim">
             {isRef
-              ? "You're refereeing. Open the referee view on your phone at the ground."
+              ? cancelled
+                ? "You were refereeing."
+                : "You're refereeing. Open the referee view on your phone at the ground."
               : referee
-              ? `${referee.name} ${over ? "refereed" : "is refereeing"}.`
-              : over
+              ? `${referee.name} ${cancelled ? "was refereeing" : over ? "refereed" : "is refereeing"}.`
+              : over || cancelled
               ? "Nobody is refereeing now."
               : "Nobody yet. Someone who isn't playing can run the clock and show the cards."}
           </p>
         </div>
-        {isRef ? (
+        {cancelled ? null : isRef ? (
           <div className="flex flex-wrap gap-3">
             <Link href={`/matches/${match.id}/referee`} className="btn">
               Open referee view

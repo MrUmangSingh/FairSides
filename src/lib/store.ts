@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import * as cloud from "./cloud";
 import { SAMPLE_PLAYERS } from "./domain/samples";
 import { ovr, sameRating, savedNotUsed, toSaved, withAdjustment, withSaved } from "./domain/ratings";
-import { STOPPED, matchMinute, pauseClock, startClock, summarise, tallyOf } from "./domain/referee";
+import { STOPPED, goalsOnOldSide, matchMinute, pauseClock, startClock, summarise, tallyOf, withScorers } from "./domain/referee";
 import { validScore } from "./domain/result";
 import { MAX_PLACES, MAX_SIDE, MIN_SIDE, fitSquad } from "./domain/squad";
 import { formatFee, formatList, formatWhen } from "./format";
@@ -149,6 +149,8 @@ let authId: string | null = null;
 /** Each match as the database last confirmed it; changes are written as a diff against this. */
 const persisted = new Map<string, Match>();
 const dirty = new Set<string>();
+/** Matches whose goals should follow their scorers once the new teams are saved. */
+const goalsToMove = new Set<string>();
 let writing = 0;
 let generation = 0;
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
@@ -199,6 +201,7 @@ async function refresh() {
 /** Shows what went wrong and puts the screen back to what the database has. */
 function fail(e: unknown) {
   dirty.clear();
+  goalsToMove.clear();
   write({ ...cache, error: message(e) });
   refreshSoon(0);
 }
@@ -251,6 +254,7 @@ function flush() {
         if (!before || !after) continue;
         await cloud.syncMatch(before, after);
         persisted.set(id, after);
+        if (goalsToMove.delete(id)) await cloud.rpc.moveGoals(id);
       }
     })(),
   );
@@ -418,6 +422,17 @@ function promote(m: Match): Match {
   return { ...m, participants };
 }
 
+/** The match without this player. Only a player with a place leaves the draft teams out of date. */
+function withoutPlayer(m: Match, userId: string): Match {
+  const theirs = m.participants.find((p) => p.userId === userId);
+  if (!theirs) return m;
+  const next = { ...m, participants: m.participants.filter((p) => p !== theirs) };
+  return theirs.status === "joined" ? squadChanged(promote(next)) : next;
+}
+
+/** The log entry a dragged rating slider keeps rewording: whose rating it is, and when it was last written. */
+let ratingEntry: { matchId: string; playerId: string; at: number } | null = null;
+
 export const actions = {
   saveProfile(profile: Omit<Player, "id">, id?: string): string {
     const s = read();
@@ -510,10 +525,7 @@ export const actions = {
 
   leave(matchId: string, userId: string) {
     updateMatch(matchId, (m) => {
-      if (m.status !== "open") return m;
-      const next = promote({ ...m, participants: m.participants.filter((p) => p.userId !== userId) });
-      // The squad changed, so any draft teams are out of date.
-      return squadChanged(next);
+      return m.status === "open" ? withoutPlayer(m, userId) : m;
     }, false);
     if (CLOUD) send(cloud.rpc.leave(matchId));
   },
@@ -524,8 +536,7 @@ export const actions = {
       if (m.status !== "open" || userId === m.hostId) return m;
       const adjustments = { ...m.adjustments };
       delete adjustments[userId];
-      const next = promote({ ...m, adjustments, participants: m.participants.filter((p) => p.userId !== userId) });
-      return logged(squadChanged(next), "remove", `Removed ${players[userId]?.name ?? "a player"} from the match`);
+      return logged(withoutPlayer({ ...m, adjustments }, userId), "remove", `Removed ${players[userId]?.name ?? "a player"} from the match`);
     });
   },
 
@@ -677,10 +688,17 @@ export const actions = {
         : `Reset ${player.name} to their profile rating of ${after}`;
       // Dragging a slider fires many changes; keep one log line per player per burst.
       const last = m.log[0];
-      if (last?.action === "rating" && last.detail.includes(` ${player.name} `) && Date.now() - last.at < 20_000) {
-        return { ...next, log: [{ ...last, at: Date.now(), detail }, ...m.log.slice(1)] };
-      }
-      return logged(next, "rating", detail);
+      const same =
+        ratingEntry?.matchId === matchId &&
+        ratingEntry.playerId === playerId &&
+        ratingEntry.at === last?.at &&
+        last.action === "rating" &&
+        Date.now() - last.at < 20_000;
+      const reworded = same
+        ? { ...next, log: [{ ...last, at: Date.now(), detail }, ...m.log.slice(1)] }
+        : logged(next, "rating", detail);
+      ratingEntry = { matchId, playerId, at: reworded.log[0].at };
+      return reworded;
     });
     if (!adjustment || !adjustment.once) remember(match.hostId, playerId, adjustment);
   },
@@ -760,10 +778,19 @@ export const actions = {
     updateMatch(matchId, (m) => ({ ...m, minutes, rotateEvery }));
   },
 
-  lock(matchId: string) {
-    updateMatch(matchId, (m) =>
-      m.status === "open" && m.teams ? logged({ ...m, status: "locked" }, "lock", "Locked the teams") : m,
-    );
+  /** `moveGoals` takes goals already scored along with any scorer who has changed sides. */
+  lock(matchId: string, moveGoals = false) {
+    updateMatch(matchId, (m) => {
+      if (m.status !== "open" || !m.teams) return m;
+      const locked = logged({ ...m, status: "locked" }, "lock", "Locked the teams");
+      const moved = moveGoals ? goalsOnOldSide(m.events, m.teams).length : 0;
+      if (moved === 0) return locked;
+      if (CLOUD) goalsToMove.add(matchId);
+      const events = withScorers(m.events, m.teams);
+      const { a, b } = summarise(events).score;
+      const what = moved === 1 ? "1 goal with its scorer" : `${moved} goals with their scorers`;
+      return resultLogged({ ...locked, events }, false, `Moved ${what}, making it ${a}–${b}`);
+    });
   },
 
   unlock(matchId: string) {
@@ -773,7 +800,9 @@ export const actions = {
   },
 
   cancel(matchId: string) {
-    updateMatch(matchId, (m) => (m.status === "completed" ? m : { ...m, status: "cancelled" }));
+    updateMatch(matchId, (m) => 
+      m.status === "completed" ? m : { ...m, status: "cancelled", clock: pauseClock(m.clock, Date.now()) },
+    );
   },
 
   /**
@@ -828,16 +857,27 @@ export const actions = {
     if (CLOUD) send(cloud.rpc.becomeReferee(matchId));
   },
 
-  /** The referee steps down, or the host removes them. Goals, cards and the clock stay. */
+  /**
+   * The referee steps down, or the host removes them. The goals and cards stay, and the clock
+   * stops until someone else takes over.
+   */
   clearReferee(matchId: string) {
-    updateMatch(matchId, (m) => (m.refereeId ? { ...m, refereeId: null } : m), false);
+    const { userId, matches } = read();
+    const before = matches.find((m) => m.id === matchId);
+    // The referee's own phone has the exact time.
+    if (before?.refereeId === userId && before?.clock.running) actions.clock(matchId, "pause");
+    updateMatch(
+      matchId,
+      (m) => (m.refereeId ? { ...m, refereeId: null, clock: pauseClock(m.clock, Date.now()) } : m),
+      false,
+    );
     if (CLOUD) sendInOrder(() => cloud.rpc.clearReferee(matchId));
   },
 
   clock(matchId: string, action: "start" | "pause" | "reset") {
     const now = Date.now();
     const before = read().matches.find((m) => m.id === matchId);
-    if (!before || before.status === "completed") return;
+    if (!before || before.status === "completed" || before.status === "cancelled") return;
     const clock =
       action === "start" ? startClock(before.clock, now) : action === "pause" ? pauseClock(before.clock, now) : STOPPED;
     if (clock === before.clock) return;
