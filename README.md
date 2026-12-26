@@ -80,9 +80,15 @@ Authentication → Sign In / Providers:
   player can't undo it. "Only this match" keeps a change to one match; "Use their own" forgets
   the saved rating. The host can also rate players after locking the teams, to rate how they played.
   `npm run db:test -- --pending` tries unapplied migrations inside the rolled-back test.
+- **Full time (done):** the referee or the host ends a match once its teams are locked and it has
+  kicked off. The score starts from the goals recorded and can go up for any that were missed, but
+  not below them. Ending stops the clock and fixes the goals and cards; the match page then shows
+  the result, and the match list shows the score. Either of them can correct the score or reopen
+  the match, and both are listed in the host changes. The database only allows this through
+  `finish_match` and `reopen_match` (`supabase/migrations/0006_full_time.sql`).
 - **Not done from the plan's Phase 2 list:** dragging players in the 3D view (the editor below it
   does the moving), transferring the host role.
-- **Next, Phase 4:** advanced mode, match results, peer ratings, Verified badge, reliability score.
+- **Next, Phase 4:** advanced mode, peer ratings, Verified badge, reliability score.
 
 ## Where the code departs from the plan
 
@@ -101,5 +107,6 @@ Authentication → Sign In / Providers:
   them from everyone else (`supabase/migrations/0005_private_matches_and_stats.sql`). Anyone with
   the link can still open one, through the `match_by_link` function. They get no live updates until
   they join, so their page asks again every 30 seconds.
-- **Played matches** move to the "Past" filter two hours after their last minute, going by the
-  kick-off time and length. Nothing in the database marks them as finished yet.
+- **Played matches** move to the "Past" filter at full time. If nobody ends one, it moves there two
+  hours after its last minute, going by the kick-off time and length, and the host can still add
+  the final score.

@@ -5,6 +5,7 @@ import * as cloud from "./cloud";
 import { SAMPLE_PLAYERS } from "./domain/samples";
 import { ovr, sameRating, savedNotUsed, toSaved, withAdjustment, withSaved } from "./domain/ratings";
 import { STOPPED, matchMinute, pauseClock, startClock, summarise, tallyOf } from "./domain/referee";
+import { validScore } from "./domain/result";
 import { MAX_PLACES, MAX_SIDE, MIN_SIDE, fitSquad } from "./domain/squad";
 import { formatFee, formatList, formatWhen } from "./format";
 import type {
@@ -16,6 +17,7 @@ import type {
   Participant,
   Player,
   RatingBook,
+  Score,
   Side,
   Teams,
   Zone,
@@ -113,6 +115,7 @@ function upgrade(m: Match): Match {
     refereeId: m.refereeId ?? null,
     clock: m.clock ?? STOPPED,
     events: m.events ?? [],
+    result: m.result ?? null,
   };
 }
 
@@ -382,6 +385,10 @@ const logged = (m: Match, action: LogEntry["action"], detail: string): Match => 
   log: [{ id: logId(), at: Date.now(), action, detail }, ...m.log].slice(0, LOG_LIMIT),
 });
 
+/** Notes a change to the result. With a database, its functions write this entry, as the referee can't. */
+const resultLogged = (m: Match, byRef: boolean, did: string): Match =>
+  CLOUD ? m : logged(m, "result", byRef ? `The referee ${did[0].toLowerCase()}${did.slice(1)}` : did);
+
 const ZONE_NAMES: Record<Zone | "joker", string> = { a: "Yellow bibs", b: "Pink bibs", subs: "the subs", joker: "joker" };
 
 function zoneOf(t: Teams, id: string): Zone | "joker" | null {
@@ -476,6 +483,7 @@ export const actions = {
       refereeId: null,
       clock: STOPPED,
       events: [],
+      result: null,
     };
     write({ ...s, matches: [...s.matches, match] });
     if (CLOUD) send(cloud.insertMatch(match).then(() => persisted.set(match.id, match)));
@@ -765,7 +773,40 @@ export const actions = {
   },
 
   cancel(matchId: string) {
-    updateMatch(matchId, (m) => ({ ...m, status: "cancelled" }));
+    updateMatch(matchId, (m) => (m.status === "completed" ? m : { ...m, status: "cancelled" }));
+  },
+
+  /**
+   * Full time. The referee or the host ends the match with its final score, which also
+   * stops the clock and fixes the goals and cards. On a match that has ended, corrects the score.
+   */
+  finish(matchId: string, score: Score) {
+    const { userId, matches } = read();
+    const before = matches.find((m) => m.id === matchId);
+    if (!before || !canEnd(before, userId) || (before.status !== "locked" && before.status !== "completed")) return;
+    if (!validScore(score, summarise(before.events).score)) return;
+    const byRef = before.refereeId === userId;
+    // The referee's own phone has the exact time; the database works it out when the host ends the match.
+    if (byRef && before.clock.running) actions.clock(matchId, "pause");
+    updateMatch(matchId, (m) => {
+      const next: Match = { ...m, status: "completed", result: score, clock: pauseClock(m.clock, Date.now()) };
+      const what = m.status === "completed" ? "Changed the final score to" : "Called full time:";
+      return resultLogged(next, byRef, `${what} ${ZONE_NAMES.a} ${score.a}, ${ZONE_NAMES.b} ${score.b}`);
+    }, false);
+    if (CLOUD) sendInOrder(() => cloud.rpc.finish(matchId, score));
+  },
+
+  /** Undoes full time: back to locked teams, with the goals and cards as they were. */
+  reopen(matchId: string) {
+    const { userId, matches } = read();
+    const before = matches.find((m) => m.id === matchId);
+    if (!before || !canEnd(before, userId) || before.status !== "completed") return;
+    updateMatch(
+      matchId,
+      (m) => resultLogged({ ...m, status: "locked", result: null }, m.refereeId === userId, "Reopened the match"),
+      false,
+    );
+    if (CLOUD) sendInOrder(() => cloud.rpc.reopen(matchId));
   },
 
   /**
@@ -796,7 +837,7 @@ export const actions = {
   clock(matchId: string, action: "start" | "pause" | "reset") {
     const now = Date.now();
     const before = read().matches.find((m) => m.id === matchId);
-    if (!before) return;
+    if (!before || before.status === "completed") return;
     const clock =
       action === "start" ? startClock(before.clock, now) : action === "pause" ? pauseClock(before.clock, now) : STOPPED;
     if (clock === before.clock) return;
@@ -824,13 +865,18 @@ export const actions = {
   },
 
   removeEvent(matchId: string, eventId: string) {
+    if (read().matches.find((m) => m.id === matchId)?.status === "completed") return;
     updateMatch(matchId, (m) => ({ ...m, events: m.events.filter((e) => e.id !== eventId) }), false);
     if (CLOUD) sendInOrder(() => cloud.removeEvent(eventId));
   },
 };
 
-/** The host rates players while the teams are open, and after locking them, to rate how people played. */
-export const canRate = (m: Match) => m.status === "open" || m.status === "locked";
+/** The host rates players while the teams are open, and from then on to rate how people played. */
+export const canRate = (m: Match) => m.status !== "cancelled";
+
+/** Who can call full time, correct the score and reopen the match (the database checks the same). */
+export const canEnd = (m: Match, playerId: string | null) =>
+  playerId !== null && (m.hostId === playerId || m.refereeId === playerId);
 
 /** Whether this player may volunteer as referee right now (the database checks the same). */
 export function canReferee(m: Match, playerId: string): boolean {

@@ -1,4 +1,4 @@
-import type { Clock, MatchEvent, Side, Teams } from "./types";
+import type { Clock, MatchEvent, Score, Side, Teams } from "./types";
 
 export const STOPPED: Clock = { running: false, elapsed: 0, since: null };
 
@@ -39,7 +39,7 @@ export interface Tally {
 const BLANK: Tally = { goals: 0, yellows: 0, red: false, sentOff: false };
 
 export interface Summary {
-  score: { [S in Side]: number };
+  score: Score;
   players: Record<string, Tally>;
 }
 

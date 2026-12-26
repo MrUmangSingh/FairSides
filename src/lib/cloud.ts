@@ -3,7 +3,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { cleanRating, cleanStats } from "./domain/ratings";
 import { STOPPED } from "./domain/referee";
-import type { Adjustment, Clock, LogEntry, Match, MatchEvent, Participant, Player, RatingBook, Teams } from "./domain/types";
+import type { Adjustment, Clock, LogEntry, Match, MatchEvent, Participant, Player, RatingBook, Score, Teams } from "./domain/types";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -161,6 +161,7 @@ function toMatch(
     refereeId: r.referee_id ?? null,
     clock: (r.clock as Clock | null) ?? STOPPED,
     events: rest.events,
+    result: typeof r.score_a === "number" ? { a: r.score_a, b: r.score_b } : null,
   };
 }
 
@@ -300,8 +301,19 @@ export async function syncMatch(before: Match, after: Match) {
     );
   }
 
-  const row = matchRow(after);
-  if (!same(matchRow(before), row)) check(await sb.from("matches").update(row).eq("id", id));
+  // Only the columns that changed: sending the rest would undo what others did in the meantime,
+  // such as the referee ending the match while the host is rating people.
+  const old: Row = matchRow(before);
+  const edits = Object.fromEntries(Object.entries(matchRow(after)).filter(([k, v]) => !same(old[k], v)));
+  // Ending and reopening a match have their own functions.
+  if (before.status === "completed" || after.status === "completed") delete edits.status;
+  if (Object.keys(edits).length) {
+    const res = await sb.from("matches").update(edits).eq("id", id);
+    if (res.error?.message.includes("matches_completed_with_score")) {
+      throw new Error("The match has already ended.");
+    }
+    check(res);
+  }
 
   if (!same(before.teams, after.teams) || !same(before.pins, after.pins)) {
     check(await sb.from("match_teams").upsert({ match_id: id, teams: after.teams, pins: after.pins }));
@@ -330,6 +342,12 @@ export const rpc = {
   },
   async setClock(matchId: string, clock: Clock) {
     check(await supabase().rpc("set_match_clock", { m: matchId, c: clock }));
+  },
+  async finish(matchId: string, { a, b }: Score) {
+    check(await supabase().rpc("finish_match", { m: matchId, a, b }));
+  },
+  async reopen(matchId: string) {
+    check(await supabase().rpc("reopen_match", { m: matchId }));
   },
 };
 

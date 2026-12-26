@@ -344,6 +344,106 @@ let pass = 0, failN = 0;
     await as(U1);
     r = await run(`insert into host_ratings (host_id, player_id, stats, gk) values ($1,$2,'{"pace":50}',50)`, [P1, P2]);
     expect("and a host's rating with stats missing", !r.ok, r);
+
+    // ------------------------------------------------------------ full time
+    // P1 hosts, P2 referees, P3 has nothing to do with it.
+    const FM = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4";
+    const finish = (a, b, id = FM) => run(`select finish_match($1, $2, $3)`, [id, a, b]);
+    const reopen = () => run(`select reopen_match($1)`, [FM]);
+    const goal = (side) => run(`insert into match_events (match_id, kind, side, player_id, minute) values ($1,'goal',$2,$3,5)`, [FM, side, P1]);
+    const now = async () => (await run(`select status, score_a a, score_b b, clock from matches where id=$1`, [FM])).rows?.[0];
+    const is = (x, status, a, b) => x?.status === status && x.a === a && x.b === b;
+    await as(U1);
+    await run(`insert into matches (id, host_id, title, venue, datetime, per_side, max_players, min_players, invite_code) values ($1,$2,'Final','V','2026-12-04T20:00',3,6,6,'FULL01')`, [FM, P1]);
+    await run(`insert into match_participants (match_id, player_id) values ($1,$2)`, [FM, P1]);
+    await run(`insert into match_teams (match_id, teams) values ($1,$2)`, [FM, JSON.stringify({ a: [P1], b: [], subs: [], joker: null, version: 1 })]);
+    r = await finish(1, 0);
+    expect("a match can't end before its teams are locked", !r.ok && is(await now(), "open", null, null), r);
+    await as(U2);
+    await run(`select become_referee($1)`, [FM]);
+    await as(U1);
+    r = await run(`update matches set status='locked' where id=$1`, [FM]);
+    expect("the host locks the teams for it", r.ok && r.count === 1, r);
+    r = await run(`update matches set status='completed' where id=$1`, [FM]);
+    expect("the host can't mark it completed without a score", !r.ok, r);
+    r = await run(`update matches set score_a=9, score_b=0 where id=$1`, [FM]);
+    expect("or write the score directly", !r.ok, r);
+    await as(U2);
+    await goal("a"); await goal("a"); await goal("b");
+    await run(`select set_match_clock($1, jsonb_build_object('running', true, 'elapsed', 60000, 'since', floor(extract(epoch from clock_timestamp()) * 1000) - 5000))`, [FM]);
+    await as(U3);
+    r = await finish(2, 1);
+    expect("someone else can't end the match", !r.ok && is(await now(), "locked", null, null), r);
+    r = await run(`update matches set status='completed', score_a=1, score_b=1 where id=$1`, [FM]);
+    expect("not by writing to it either", !r.ok || r.count === 0, r);
+    await as(null);
+    r = await finish(2, 1);
+    expect("nor can a signed-out visitor", !r.ok, r);
+
+    await as(U2);
+    r = await finish(1, 1);
+    expect("the score can't be lower than the goals recorded", !r.ok && /2–1/.test(r.error), r);
+    for (const [a, b] of [[-1, 1], [100, 1], [null, 1]]) expect(`a score of ${a}–${b} is refused`, !(await finish(a, b)).ok, [a, b]);
+    r = await finish(3, 1);
+    let f = await now();
+    expect("the referee ends the match, adding a goal that was missed", r.ok && is(f, "completed", 3, 1), [r, f]);
+    expect("which stops the clock with its time counted", f?.clock.running === false && f.clock.since === null && f.clock.elapsed >= 65000 && f.clock.elapsed < 95000, f);
+    r = await run(`select detail from match_log where match_id=$1 and action='result'`, [FM]);
+    expect("and is noted in the log", r.rows?.length === 1 && r.rows[0].detail === "The referee called full time: Yellow bibs 3, Pink bibs 1", r);
+    r = await goal("b");
+    expect("no goals after full time", !r.ok, r);
+    r = await run(`delete from match_events where match_id=$1`, [FM]);
+    expect("none taken away either", !r.ok, r);
+    r = await run(`select set_match_clock($1, '{"running":true,"elapsed":0,"since":1700000000000}')`, [FM]);
+    expect("and the clock stays stopped", !r.ok && (await now()).clock.running === false, r);
+
+    await as(null);
+    r = await run(`select match_by_link($1) b`, [FM]);
+    expect("everyone can read the final score", is(await now(), "completed", 3, 1), r);
+    expect("the link carries it too, with the teams", r.rows?.[0].b?.match.score_a === 3 && r.rows[0].b.teams?.teams.a[0] === P1, r);
+    r = await run(`select count(*)::int n from match_teams where match_id=$1`, [FM]);
+    expect("and everyone still sees the teams", r.rows?.[0].n === 1, r);
+
+    await as(U1);
+    for (const status of ["locked", "open", "cancelled"]) {
+      r = await run(`update matches set status=$2 where id=$1`, [FM, status]);
+      expect(`the host can't set an ended match back to ${status}`, !r.ok && /matches_completed_with_score/.test(r.error), r);
+    }
+    r = await run(`update matches set adjustments=$2 where id=$1`, [FM, JSON.stringify({ [P1]: { stats: good, gk: 40 } })]);
+    expect("the host can still rate how people played", r.ok && r.count === 1 && is(await now(), "completed", 3, 1), r);
+    r = await finish(4, 3);
+    expect("the host corrects the score", r.ok && is(await now(), "completed", 4, 3), r);
+    await finish(4, 3);
+    r = await run(`select detail from match_log where match_id=$1 and action='result' order by at desc`, [FM]);
+    expect("which is logged once, however often it's sent", r.rows?.length === 2 && r.rows.some((x) => x.detail === "Changed the final score to Yellow bibs 4, Pink bibs 3"), r);
+
+    await as(U3);
+    r = await reopen();
+    expect("someone else can't reopen it", !r.ok, r);
+    await as(null);
+    r = await reopen();
+    expect("nor can a signed-out visitor", !r.ok, r);
+    await as(U1);
+    r = await reopen();
+    expect("the host reopens it, which clears the score", r.ok && is(await now(), "locked", null, null), r);
+    r = await run(`select count(*)::int n from match_events where match_id=$1`, [FM]);
+    expect("and keeps the goals", r.rows?.[0].n === 3, r);
+    await as(U2);
+    r = await goal("b");
+    expect("the referee can record goals again", r.ok, r);
+    r = await run(`select set_match_clock($1, '{"running":false,"elapsed":70000,"since":null}')`, [FM]);
+    expect("and use the clock", r.ok, r);
+    r = await run(`delete from match_events where match_id=$1 and side='a'`, [FM]);
+    expect("or take goals off", r.ok && r.count === 2, r);
+    r = await finish(0, 2);
+    expect("then end it again", r.ok && is(await now(), "completed", 0, 2) && Number((await now()).clock.elapsed) === 70000, r);
+    await as(U1);
+    r = await run(`update matches set status='cancelled' where id=$1`, [M]);
+    r = await finish(1, 0, M);
+    expect("a cancelled match can't end with a score", !r.ok, r);
+    await c.query("reset role");
+    r = await run(`delete from matches where id=$1`, [FM]);
+    expect("an ended match can still be deleted whole, goals included", r.ok && r.count === 1, r);
   } finally {
     await c.query("rollback");
     const left = await c.query("select (select count(*) from auth.users where email like 'rls-%@example.invalid')::int u, (select count(*) from public.matches where id = $1)::int m", [M]);

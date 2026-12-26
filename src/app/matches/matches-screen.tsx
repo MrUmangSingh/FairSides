@@ -3,6 +3,7 @@
 import { PageLoader } from "@/components/page-loader";
 import Link from "next/link";
 import { useState } from "react";
+import { TEAM_NAMES } from "@/components/balance-meter";
 import { useNow } from "@/components/referee-bits";
 import { matchOver } from "@/lib/domain/schedule";
 import type { Match } from "@/lib/domain/types";
@@ -106,7 +107,9 @@ function MatchRow({ match: m, userId, past }: { match: Match; userId: string | n
   const mine = m.participants.find((p) => p.userId === userId);
   const refereeing = userId !== null && m.refereeId === userId;
   const state = past
-    ? "Played"
+    ? m.result
+      ? "Full time"
+      : "Played"
     : m.status === "locked"
       ? "Teams locked"
       : joined >= m.maxPlayers
@@ -131,9 +134,27 @@ function MatchRow({ match: m, userId, past }: { match: Match; userId: string | n
           </span>
         </span>
         <span className="text-sm sm:text-right">
-          <span className="block font-semibold tabular-nums">
-            {joined} of {m.maxPlayers} joined
-          </span>
+          {m.result ? (
+            <>
+              <span className="sr-only">
+                Final score: {TEAM_NAMES.a} {m.result.a}, {TEAM_NAMES.b} {m.result.b}
+              </span>
+              <span
+                aria-hidden
+                className="flex items-center gap-2.5 font-display text-2xl font-bold tabular-nums sm:justify-end"
+              >
+                <span className="size-3 rounded-full bg-bib-a" />
+                {m.result.a}
+                <span className="text-chalk-dim">–</span>
+                {m.result.b}
+                <span className="size-3 rounded-full bg-bib-b" />
+              </span>
+            </>
+          ) : (
+            <span className="block font-semibold tabular-nums">
+              {joined} of {m.maxPlayers} joined
+            </span>
+          )}
           <span className="block text-chalk-dim">
             {past
               ? state

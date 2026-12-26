@@ -55,6 +55,8 @@ export interface Participant {
 export type OddMode = "sub" | "uneven" | "joker";
 export type Side = "a" | "b";
 export type Zone = Side | "subs";
+/** Goals for each side. */
+export type Score = Record<Side, number>;
 
 export const ODD_MODES: Record<OddMode, { label: string; hint: string }> = {
   sub: {
@@ -95,7 +97,7 @@ export interface LogEntry {
   /** Stable id, so an entry reworded in place is the same row in the database. */
   id?: string;
   at: number;
-  action: "generate" | "shuffle" | "move" | "swap" | "pin" | "lock" | "rating" | "mode" | "remove" | "settings";
+  action: "generate" | "shuffle" | "move" | "swap" | "pin" | "lock" | "rating" | "mode" | "remove" | "settings" | "result";
   detail: string;
 }
 
@@ -151,4 +153,6 @@ export interface Match {
   clock: Clock;
   /** Oldest first. */
   events: MatchEvent[];
+  /** The final score, set when the match is ended ("completed") and only then. */
+  result: Score | null;
 }

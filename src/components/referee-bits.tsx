@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { TEAM_NAMES } from "@/components/balance-meter";
-import { clockMs, formatClock, hasStarted, isSecondYellow, summarise } from "@/lib/domain/referee";
+import { clockMs, formatClock, hasStarted, isSecondYellow } from "@/lib/domain/referee";
+import { scoreOf } from "@/lib/domain/result";
 import type { Clock, EventKind, Match, MatchEvent, Player, Side } from "@/lib/domain/types";
 import { actions, canReferee } from "@/lib/store";
 
@@ -67,34 +68,68 @@ export function clockStatus(c: Clock, ms: number, minutes: number) {
   return c.running ? tail : `Paused, ${tail}`;
 }
 
+/** A team's name over its goals: "Asha 12′". */
+export function Scorers({ match, side, name }: { match: Match; side: Side; name: (id: string) => string }) {
+  const goals = match.events.filter((e) => e.kind === "goal" && e.side === side);
+  const unrecorded = scoreOf(match)[side] - goals.length;
+  return (
+    <>
+      <p className={`flex items-center gap-2 text-sm font-semibold ${side === "a" ? "justify-end" : ""}`}>
+        <span aria-hidden className={`size-3 shrink-0 rounded-full ${side === "a" ? "bg-bib-a" : "bg-bib-b"}`} />
+        {TEAM_NAMES[side]}
+      </p>
+      <ul className="mt-2 text-sm text-chalk-dim">
+        {goals.map((g) => (
+          <li key={g.id}>
+            {g.playerId ? name(g.playerId) : "Goal"} {minuteLabel(g.minute)}
+          </li>
+        ))}
+        {goals.length > 0 && unrecorded > 0 ? <li>and {unrecorded} more</li> : null}
+      </ul>
+    </>
+  );
+}
+
+/** Everyone who was shown a card, and when. */
+export function Bookings({
+  match,
+  name,
+  className = "",
+}: {
+  match: Match;
+  name: (id: string) => string;
+  className?: string;
+}) {
+  const cards = match.events.filter((e) => e.kind !== "goal");
+  if (cards.length === 0) return null;
+  return (
+    <ul className={`flex flex-wrap gap-x-5 gap-y-2 text-sm ${className}`}>
+      {cards.map((c) => (
+        <li key={c.id} className="flex items-center gap-2">
+          <CardIcon kind={c.kind === "red" || isSecondYellow(match.events, c) ? "red" : "yellow"} />
+          {name(c.playerId ?? "")} <span className="text-chalk-dim">{minuteLabel(c.minute)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
- * The score, scorers, cards and clock, for everyone on the match page. Only shown
+ * The score, scorers, cards and clock while the match is on, for everyone on the match page. Only shown
  * once the referee has started the clock or recorded something.
  */
 export function LiveBoard({ match, players }: { match: Match; players: Record<string, Player> }) {
   const now = useNow(match.clock.running, 1000);
-  const { score } = summarise(match.events);
+  const score = scoreOf(match);
   const ms = clockMs(match.clock, now);
   const name = (id: string) => players[id]?.name ?? "A player";
-  const goals = (side: Side) => match.events.filter((e) => e.kind === "goal" && e.side === side);
-  const cards = match.events.filter((e) => e.kind !== "goal");
 
   return (
     <div className="chalk-rule mt-5 pt-5">
       <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-4">
         {(["a", "b"] as const).map((side, i) => (
           <div key={side} className={i === 0 ? "text-right" : "order-3"}>
-            <p className={`flex items-center gap-2 text-sm font-semibold ${i === 0 ? "justify-end" : ""}`}>
-              <span aria-hidden className={`size-3 rounded-full ${side === "a" ? "bg-bib-a" : "bg-bib-b"}`} />
-              {TEAM_NAMES[side]}
-            </p>
-            <ul className="mt-2 text-sm text-chalk-dim">
-              {goals(side).map((g) => (
-                <li key={g.id}>
-                  {g.playerId ? name(g.playerId) : "Goal"} {minuteLabel(g.minute)}
-                </li>
-              ))}
-            </ul>
+            <Scorers match={match} side={side} name={name} />
           </div>
         ))}
         <div className="order-2 text-center">
@@ -111,16 +146,7 @@ export function LiveBoard({ match, players }: { match: Match; players: Record<st
           </p>
         </div>
       </div>
-      {cards.length > 0 ? (
-        <ul className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-          {cards.map((c) => (
-            <li key={c.id} className="flex items-center gap-2">
-              <CardIcon kind={c.kind === "red" || isSecondYellow(match.events, c) ? "red" : "yellow"} />
-              {name(c.playerId ?? "")} <span className="text-chalk-dim">{minuteLabel(c.minute)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <Bookings match={match} name={name} className="mt-5" />
     </div>
   );
 }
@@ -143,6 +169,8 @@ export function RefereeSection({
   const isHost = match.hostId === userId;
   const active = match.status === "open" || match.status === "locked";
   const showBoard = hasStarted(match.clock) || match.events.length > 0;
+  // Once the match has ended, the result board has all of this.
+  if (match.status === "completed") return null;
   if (!active && !showBoard) return null;
   if (over && !referee && !showBoard) return null;
 
