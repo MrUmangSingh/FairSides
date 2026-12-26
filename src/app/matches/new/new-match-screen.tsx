@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Field, SideStepper, placesHint } from "@/components/form-bits";
 import { NeedsProfile } from "@/components/needs-profile";
 import { markCreated } from "@/components/share-match";
+import { inThePast } from "@/lib/domain/schedule";
 import { MAX_PLACES } from "@/lib/domain/squad";
 import { ODD_MODES, type OddMode } from "@/lib/domain/types";
 import { actions, useHydrated, useStore } from "@/lib/store";
@@ -37,6 +38,7 @@ export function NewMatchScreen() {
     if (!title.trim()) next.title = "Give the match a name your group will recognise.";
     if (!venue.trim()) next.venue = "Enter where you're playing.";
     if (!datetime) next.datetime = "Pick a date and kick-off time.";
+    else if (inThePast(datetime, Date.now())) next.datetime = "That time has already passed. Pick one in the future.";
     if (max < perSide * 2) next.max = `A ${perSide}-a-side match needs at least ${perSide * 2} places.`;
     if (max > MAX_PLACES) next.max = `A match can have up to ${MAX_PLACES} places.`;
     setErrors(next);

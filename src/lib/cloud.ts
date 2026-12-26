@@ -1,6 +1,7 @@
 "use client";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { cleanRating, cleanStats } from "./domain/ratings";
 import { STOPPED } from "./domain/referee";
 import type { Adjustment, Clock, LogEntry, Match, MatchEvent, Participant, Player, RatingBook, Teams } from "./domain/types";
 
@@ -39,6 +40,10 @@ export interface Snapshot {
   matches: Match[];
   /** Saved ratings by host id. The database only returns the signed-in host's own. */
   books: Record<string, RatingBook>;
+  /** Private matches this person isn't in, read through their link. */
+  byLink: string[];
+  /** Links that lead to no match. */
+  missing: string[];
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- rows arrive untyped from PostgREST */
@@ -52,7 +57,7 @@ function check<T>(res: { data: T; error: { message: string } | null }): T {
 const toPlayer = (r: Row): Player => ({
   id: r.id,
   name: r.name,
-  stats: r.stats,
+  stats: cleanStats(r.stats),
   gk: r.gk,
   primaryPos: r.primary_pos,
   secondaryPos: r.secondary_pos,
@@ -112,8 +117,77 @@ const logRow = (matchId: string, e: LogEntry) => ({
 
 const LOG_PER_MATCH = 80;
 
-/** Everything the screens need, in the same shape the local store uses. */
-export async function fetchAll(): Promise<Snapshot> {
+const toParticipant = (r: Row): Participant => ({
+  userId: r.player_id,
+  status: r.status,
+  joinedAt: Date.parse(r.joined_at),
+});
+
+const toEvent = (r: Row): MatchEvent => ({
+  id: r.id,
+  at: Date.parse(r.at),
+  minute: r.minute,
+  kind: r.kind,
+  side: r.side,
+  playerId: r.player_id,
+});
+
+function toMatch(
+  r: Row,
+  rest: { participants: Participant[]; draft: Row | null | undefined; log: LogEntry[]; events: MatchEvent[] },
+): Match {
+  const t = rest.draft?.teams as Teams | null | undefined;
+  return {
+    id: r.id,
+    hostId: r.host_id,
+    title: r.title,
+    venue: r.venue,
+    datetime: r.datetime,
+    perSide: r.per_side,
+    maxPlayers: r.max_players,
+    minPlayers: r.min_players,
+    fee: r.fee,
+    visibility: r.visibility,
+    inviteCode: r.invite_code ?? "",
+    status: r.status,
+    participants: rest.participants,
+    teams: t ? { a: t.a ?? [], b: t.b ?? [], subs: t.subs ?? [], joker: t.joker ?? null, version: t.version ?? 1 } : null,
+    oddMode: r.odd_mode,
+    pins: rest.draft?.pins ?? {},
+    adjustments: Object.fromEntries(Object.entries(r.adjustments ?? {}).map(([id, a]) => [id, cleanRating(a)])),
+    log: rest.log.slice(0, LOG_PER_MATCH),
+    minutes: r.minutes,
+    rotateEvery: r.rotate_every,
+    refereeId: r.referee_id ?? null,
+    clock: (r.clock as Clock | null) ?? STOPPED,
+    events: rest.events,
+  };
+}
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** One match by its id, which is all a link carries. Null when there is no such match. */
+async function matchByLink(id: string): Promise<Match | null> {
+  if (!UUID.test(id)) return null;
+  const { data, error } = await supabase().rpc("match_by_link", { m: id });
+  // Before migration 0005 the function is missing, and every match has been listed already.
+  if (error?.code === "PGRST202") return null;
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  return toMatch(data.match, {
+    participants: (data.participants as Row[]).map(toParticipant),
+    draft: data.teams,
+    log: [],
+    events: (data.events as Row[]).map(toEvent),
+  });
+}
+
+/**
+ * Everything the screens need, in the same shape the local store uses. `linked` holds
+ * the ids of matches opened by their link: the database doesn't list a private match to
+ * someone who isn't in it, so any that are absent are asked for one by one.
+ */
+export async function fetchAll(linked: ReadonlySet<string>): Promise<Snapshot> {
   const sb = supabase();
   const { data: auth } = await sb.auth.getSession();
   const user = auth.session?.user ?? null;
@@ -133,29 +207,31 @@ export async function fetchAll(): Promise<Snapshot> {
     for (const r of rows) by.set(r.match_id, [...(by.get(r.match_id) ?? []), make(r)]);
     return by;
   };
-  const squad = group<Participant>(check(participants) as Row[], (r) => ({
-    userId: r.player_id,
-    status: r.status,
-    joinedAt: Date.parse(r.joined_at),
-  }));
+  const squad = group(check(participants) as Row[], toParticipant);
   const logs = group<LogEntry>(check(log) as Row[], (r) => ({
     id: r.id,
     at: Date.parse(r.at),
     action: r.action,
     detail: r.detail,
   }));
-  const goalsAndCards = group<MatchEvent>(check(events) as Row[], (r) => ({
-    id: r.id,
-    at: Date.parse(r.at),
-    minute: r.minute,
-    kind: r.kind,
-    side: r.side,
-    playerId: r.player_id,
-  }));
+  const goalsAndCards = group(check(events) as Row[], toEvent);
   const drafts = new Map((check(teams) as Row[]).map((r) => [r.match_id as string, r]));
   const playerRows = check(players) as Row[];
   const books: Record<string, RatingBook> = {};
-  for (const r of check(ratings) as Row[]) (books[r.host_id] ??= {})[r.player_id] = { stats: r.stats, gk: r.gk };
+  for (const r of check(ratings) as Row[]) (books[r.host_id] ??= {})[r.player_id] = cleanRating(r);
+
+  const listed = (check(matches) as Row[]).map((r) =>
+    toMatch(r, {
+      participants: squad.get(r.id) ?? [],
+      draft: drafts.get(r.id),
+      log: logs.get(r.id) ?? [],
+      events: goalsAndCards.get(r.id) ?? [],
+    }),
+  );
+  const have = new Set(listed.map((m) => m.id));
+  const absent = [...linked].filter((id) => !have.has(id));
+  const opened = await Promise.all(absent.map(matchByLink));
+  const viaLink = opened.filter((m) => m !== null);
 
   const google = Boolean(user?.identities?.some((i) => i.provider === "google"));
   return {
@@ -171,35 +247,9 @@ export async function fetchAll(): Promise<Snapshot> {
     userId: authId ? (playerRows.find((r) => r.owner === authId)?.id ?? null) : null,
     players: Object.fromEntries(playerRows.map((r) => [r.id, toPlayer(r)])),
     books,
-    matches: (check(matches) as Row[]).map((r) => {
-      const draft = drafts.get(r.id);
-      const t = draft?.teams as Teams | null | undefined;
-      return {
-        id: r.id,
-        hostId: r.host_id,
-        title: r.title,
-        venue: r.venue,
-        datetime: r.datetime,
-        perSide: r.per_side,
-        maxPlayers: r.max_players,
-        minPlayers: r.min_players,
-        fee: r.fee,
-        visibility: r.visibility,
-        inviteCode: r.invite_code,
-        status: r.status,
-        participants: squad.get(r.id) ?? [],
-        teams: t ? { a: t.a ?? [], b: t.b ?? [], subs: t.subs ?? [], joker: t.joker ?? null, version: t.version ?? 1 } : null,
-        oddMode: r.odd_mode,
-        pins: draft?.pins ?? {},
-        adjustments: r.adjustments ?? {},
-        log: (logs.get(r.id) ?? []).slice(0, LOG_PER_MATCH),
-        minutes: r.minutes,
-        rotateEvery: r.rotate_every,
-        refereeId: r.referee_id ?? null,
-        clock: (r.clock as Clock | null) ?? STOPPED,
-        events: goalsAndCards.get(r.id) ?? [],
-      } satisfies Match;
-    }),
+    matches: [...listed, ...viaLink],
+    byLink: viaLink.map((m) => m.id),
+    missing: absent.filter((_, i) => !opened[i]),
   };
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */

@@ -6,25 +6,28 @@ import { use, useState } from "react";
 import { BalanceMeter, TEAM_NAMES } from "@/components/balance-meter";
 import { MatchSettings } from "@/components/match-settings";
 import { RatingPanel, RatingTag } from "@/components/rating-panel";
-import { RefereeSection } from "@/components/referee-bits";
+import { RefereeSection, useNow } from "@/components/referee-bits";
 import { ShareMatch } from "@/components/share-match";
 import { TeamEditor } from "@/components/team-editor";
 import { TeamStage } from "@/components/team-stage";
 import { balanceTeams } from "@/lib/domain/balance";
 import { ovr, withAdjustment } from "@/lib/domain/ratings";
 import { rotationSchedule } from "@/lib/domain/rotation";
+import { matchOver } from "@/lib/domain/schedule";
 import { ODD_MODES, type Adjustment, type LogEntry, type Match, type OddMode, type Player } from "@/lib/domain/types";
 import { formatFee, formatSize, formatWhen } from "@/lib/format";
-import { actions, canRate, joinedOf, useHydrated, useStore, waitlistOf } from "@/lib/store";
+import { rememberReturn } from "@/lib/return-to";
+import { actions, canRate, joinedOf, useHydrated, useMatch, useStore, waitlistOf } from "@/lib/store";
 
 export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const hydrated = useHydrated();
-  const { userId, players, matches, cloud, books } = useStore();
+  const { userId, players, cloud, books } = useStore();
+  const { match, looking } = useMatch(id);
+  const now = useNow(true, 60_000);
 
-  if (!hydrated) return <PageLoader label="Loading match" />;
+  if (!hydrated || looking) return <PageLoader label="Loading match" />;
 
-  const match = matches.find((m) => m.id === id);
   if (!match) {
     return (
       <div className="mx-auto max-w-xl px-5 py-16">
@@ -51,6 +54,7 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
   const mine = match.participants.find((p) => p.userId === userId);
   const locked = match.status === "locked";
   const cancelled = match.status === "cancelled";
+  const over = matchOver(match, now);
   const placesLeft = match.maxPlayers - joined.length;
   const teams = match.teams && (locked || isHost) ? match.teams : null;
   const editing = Boolean(teams) && isHost && !locked && !cancelled;
@@ -62,7 +66,7 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
       <header className="grid gap-6 lg:grid-cols-[1fr_auto] lg:items-end">
         <div>
           <p className="text-sm text-chalk-dim">
-            {cancelled ? "Cancelled" : locked ? "Teams locked" : "Open for players"}
+            {cancelled ? "Cancelled" : over ? "Played" : locked ? "Teams locked" : "Open for players"}
             {match.visibility === "private" ? ", private" : ""}
             {isHost ? ", you're the host" : ""}
           </p>
@@ -74,20 +78,22 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
             {formatSize(match.perSide)}, {formatFee(match.fee).toLowerCase()}
           </p>
         </div>
-        {cancelled ? null : match.refereeId && match.refereeId === userId ? (
+        {cancelled ? null : over ? (
+          <p className="text-sm text-chalk-dim">This match has been played.</p>
+        ) : match.refereeId && match.refereeId === userId ? (
           <p className="font-semibold">You&apos;re refereeing</p>
         ) : (
           <JoinControl match={match} userId={userId} mine={mine?.status} placesLeft={placesLeft} />
         )}
       </header>
 
-      {cancelled ? null : <ShareMatch match={match} placesLeft={placesLeft} />}
+      {cancelled || over ? null : <ShareMatch match={match} placesLeft={placesLeft} />}
 
-      <PlaceCounter joined={joined.length} max={match.maxPlayers} needed={match.minPlayers} />
+      <PlaceCounter joined={joined.length} max={match.maxPlayers} needed={over ? 0 : match.minPlayers} />
 
       {isHost && !cancelled ? <HostBar match={match} joined={joined} players={players} /> : null}
 
-      <RefereeSection match={match} players={players} userId={userId} />
+      <RefereeSection match={match} players={players} userId={userId} over={over} />
 
       <div className="mt-12 grid gap-12">
         <section aria-labelledby="teams-heading">
@@ -202,15 +208,15 @@ function JoinControl({
   mine: "joined" | "waitlist" | undefined;
   placesLeft: number;
 }) {
+  if (match.status === "locked") {
+    return <p className="text-sm text-chalk-dim">{mine === "joined" ? "You're playing." : "Teams are locked."}</p>;
+  }
   if (!userId) {
     return (
-      <Link href="/profile" className="btn">
+      <Link href="/profile" className="btn" onClick={() => rememberReturn(`/matches/${match.id}`)}>
         Create a profile to join
       </Link>
     );
-  }
-  if (match.status === "locked") {
-    return <p className="text-sm text-chalk-dim">{mine === "joined" ? "You're playing." : "Teams are locked."}</p>;
   }
   if (mine) {
     const isHost = match.hostId === userId;

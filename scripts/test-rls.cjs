@@ -272,6 +272,78 @@ let pass = 0, failN = 0;
     await as(U1);
     r = await run(`delete from host_ratings where host_id=$1 and player_id=$2`, [P1, P2]);
     expect("a host forgets their rating of a player", r.ok && r.count === 1, r);
+
+    // ------------------------------------------------------------ private matches
+    // P1 hosts, P2 is in the squad, P3 is an outsider who may or may not have the link.
+    const PM = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3";
+    const TABLES = { matches: "id", match_participants: "match_id", match_teams: "match_id", match_log: "match_id", match_events: "match_id" };
+    const seen = async () => {
+      const out = {};
+      for (const [t, col] of Object.entries(TABLES)) out[t] = (await run(`select count(*)::int n from ${t} where ${col}=$1`, [PM])).rows?.[0].n;
+      return out;
+    };
+    const nothing = (s) => Object.values(s).every((n) => n === 0);
+    const byLink = async (id = PM) => { const x = await run(`select match_by_link($1) b`, [id]); return x.ok ? x.rows[0].b : x; };
+    r = await run(`insert into matches (id, host_id, title, venue, datetime, per_side, max_players, min_players, invite_code, visibility) values ($1,$2,'Secret','V','2026-12-03T20:00',3,6,6,'PRIV01','private')`, [PM, P1]);
+    expect("host creates a private match", r.ok, r);
+    await run(`insert into match_participants (match_id, player_id) values ($1,$2)`, [PM, P1]);
+    await run(`insert into match_teams (match_id, teams) values ($1,'{"a":[],"b":[],"subs":[],"joker":null,"version":1}')`, [PM]);
+    await run(`insert into match_log (match_id, action, detail) values ($1,'generate','Generated teams')`, [PM]);
+    let s = await seen();
+    expect("the host sees all of their private match", s.matches === 1 && s.match_participants === 1 && s.match_teams === 1 && s.match_log === 1, s);
+
+    await as(U3);
+    s = await seen();
+    expect("an outsider sees no trace of it in any table", nothing(s), s);
+    let b = await byLink();
+    expect("but the link opens it", b?.match?.title === "Secret" && b.participants.length === 1, b);
+    expect("without the draft teams or the invite code", b?.teams === null && !("invite_code" in b.match), b);
+    await as(null);
+    s = await seen();
+    expect("a signed-out visitor sees no trace of it either", nothing(s), s);
+    b = await byLink();
+    expect("and can open the link before signing in", b?.match?.title === "Secret", b);
+    expect("a link to nothing opens nothing", (await byLink("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb9")) === null, b);
+    s = await run(`select count(*)::int n from matches where id=$1`, [M]);
+    expect("public matches are still listed to everyone", s.rows?.[0].n === 1, s);
+
+    await as(U2);
+    r = await run(`select join_match($1) s`, [PM]);
+    expect("someone with the link joins", r.ok && r.rows[0].s === "joined", r);
+    s = await seen();
+    expect("and now sees the match and its squad", s.matches === 1 && s.match_participants === 2, s);
+    r = await run(`select leave_match($1)`, [PM]);
+    s = await seen();
+    expect("after leaving, it's out of sight again", r.ok && nothing(s), s);
+    r = await run(`select become_referee($1)`, [PM]);
+    s = await seen();
+    expect("the referee sees the match without playing in it", r.ok && s.matches === 1 && s.match_participants === 1, s);
+
+    await as(U1);
+    r = await run(`select touched_at from matches where id=$1`, [PM]);
+    await run(`select pg_sleep(0.01)`);
+    await run(`insert into match_participants (match_id, player_id) values ($1,$2)`, [PM, P3]);
+    s = await run(`select touched_at from matches where id=$1`, [PM]);
+    expect("a squad change marks the match as changed", s.rows?.[0].touched_at > r.rows?.[0].touched_at, [r, s]);
+    r = await run(`update matches set touched_at=now() where id=$1`, [PM]);
+    expect("which nobody can do by hand", !r.ok, r);
+    await c.query("reset role");
+    r = await run(`select tablename from pg_publication_tables where pubname='supabase_realtime' and tablename in ('matches','match_participants')`);
+    expect("squad rows are not broadcast, matches are", r.rows?.length === 1 && r.rows[0].tablename === "matches", r);
+
+    // ------------------------------------------------------------ stats
+    await as(U3);
+    const setStats = (v) => run(`update players set stats=$2 where id=$1`, [P3, JSON.stringify(v)]);
+    const good = JSON.parse(stats);
+    expect("a player saves good stats", (await setStats({ ...good, pace: 99, stamina: 1 })).ok, null);
+    const { pace: _gone, ...missing } = good;
+    for (const [what, v] of [["a missing stat", missing], ["a stat over 99", { ...good, pace: 9999 }], ["a stat of 0", { ...good, pace: 0 }], ["a stat that isn't a number", { ...good, pace: "80" }], ["an empty profile", {}], ["a list", [1, 2]], ["nothing at all", null]]) {
+      r = await setStats(v);
+      expect(`the database refuses ${what}`, !r.ok, r);
+    }
+    await as(U1);
+    r = await run(`insert into host_ratings (host_id, player_id, stats, gk) values ($1,$2,'{"pace":50}',50)`, [P1, P2]);
+    expect("and a host's rating with stats missing", !r.ok, r);
   } finally {
     await c.query("rollback");
     const left = await c.query("select (select count(*) from auth.users where email like 'rls-%@example.invalid')::int u, (select count(*) from public.matches where id = $1)::int m", [M]);

@@ -130,10 +130,13 @@ export function RefereeSection({
   match,
   players,
   userId,
+  over,
 }: {
   match: Match;
   players: Record<string, Player>;
   userId: string | null;
+  /** The match has been played, so nobody new is needed. */
+  over: boolean;
 }) {
   const referee = match.refereeId ? players[match.refereeId] : null;
   const isRef = Boolean(userId) && match.refereeId === userId;
@@ -141,9 +144,10 @@ export function RefereeSection({
   const active = match.status === "open" || match.status === "locked";
   const showBoard = hasStarted(match.clock) || match.events.length > 0;
   if (!active && !showBoard) return null;
+  if (over && !referee && !showBoard) return null;
 
   const inSquad = match.participants.some((p) => p.userId === userId);
-  const volunteer = userId && active && canReferee(match, userId);
+  const volunteer = userId && active && !over && canReferee(match, userId);
 
   return (
     <section className="panel mt-6 p-5" aria-labelledby="referee-heading">
@@ -156,7 +160,9 @@ export function RefereeSection({
             {isRef
               ? "You're refereeing. Open the referee view on your phone at the ground."
               : referee
-              ? `${referee.name} is refereeing.`
+              ? `${referee.name} ${over ? "refereed" : "is refereeing"}.`
+              : over
+              ? "Nobody is refereeing now."
               : "Nobody yet. Someone who isn't playing can run the clock and show the cards."}
           </p>
         </div>

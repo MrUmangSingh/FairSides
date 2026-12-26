@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Field, SideStepper, placesHint } from "@/components/form-bits";
+import { inThePast } from "@/lib/domain/schedule";
 import { MAX_PLACES, squadMoves } from "@/lib/domain/squad";
 import type { Match, Player } from "@/lib/domain/types";
 import { formatList as list } from "@/lib/format";
@@ -57,6 +58,8 @@ export function MatchSettings({
     if (!title.trim()) next.title = "Give the match a name your group will recognise.";
     if (!venue.trim()) next.venue = "Enter where you're playing.";
     if (!datetime) next.datetime = "Pick a date and kick-off time.";
+    // A match already played can still have its name or fee put right.
+    else if (datetime !== match.datetime && inThePast(datetime, Date.now())) next.datetime = "That time has already passed. Pick one in the future.";
     if (max < perSide * 2) next.max = `A ${perSide}-a-side match needs at least ${perSide * 2} places.`;
     if (max > MAX_PLACES) next.max = `A match can have up to ${MAX_PLACES} places.`;
     setErrors(next);
