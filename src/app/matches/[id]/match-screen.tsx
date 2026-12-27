@@ -5,6 +5,7 @@ import Link from "next/link";
 import { use, useState } from "react";
 import { BalanceMeter, TEAM_NAMES } from "@/components/balance-meter";
 import { ResultBoard, ScoreForm } from "@/components/full-time";
+import { GoalsChoice } from "@/components/goals-choice";
 import { MatchSettings } from "@/components/match-settings";
 import { RatingPanel, RatingTag } from "@/components/rating-panel";
 import { RefereeSection, useNow } from "@/components/referee-bits";
@@ -14,6 +15,7 @@ import { TeamStage } from "@/components/team-stage";
 import { balanceTeams } from "@/lib/domain/balance";
 import { ovr, withAdjustment } from "@/lib/domain/ratings";
 import { canFinish } from "@/lib/domain/result";
+import { goalsOnOldSide } from "@/lib/domain/referee";
 import { rotationSchedule } from "@/lib/domain/rotation";
 import { matchOver } from "@/lib/domain/schedule";
 import { ODD_MODES, type Adjustment, type LogEntry, type Match, type OddMode, type Player } from "@/lib/domain/types";
@@ -286,9 +288,10 @@ function HostBar({
   /** It has kicked off with locked teams, so it can be ended. */
   finishable: boolean;
 }) {
-  const [open, setOpen] = useState<"settings" | "score" | null>(null);
+  const [open, setOpen] = useState<"settings" | "score" | "goals" | null>(null);
   const editing = open === "settings";
   const scoring = open === "score" && finishable;
+  const strayGoals = match.status === "open" && match.teams !== null && goalsOnOldSide(match.events, match.teams).length > 0;
   const locked = match.status === "locked";
   const emptyPlaces = match.maxPlayers - joined.length;
   const pinned = Object.keys(match.pins).length;
@@ -333,7 +336,12 @@ function HostBar({
             <button type="button" className="btn" onClick={generate} disabled={joined.length < 2}>
               {match.teams ? "Shuffle teams" : "Generate teams"}
             </button>
-            <button type="button" className="btn btn-line" onClick={() => actions.lock(match.id)} disabled={!match.teams}>
+            <button
+              type="button"
+              className="btn btn-line"
+              onClick={() => (strayGoals ? setOpen("goals") : actions.lock(match.id))}
+              disabled={!match.teams}
+            >
               Lock teams
             </button>
             {emptyPlaces > 0 ? (
@@ -375,6 +383,11 @@ function HostBar({
         <p className="field-hint">Played it? Lock the teams, then you can add the final score.</p>
       ) : null}
 
+      {open === "goals" && strayGoals ? (
+        <div className="chalk-rule mt-5 pt-5">
+          <GoalsChoice match={match} players={players} onDone={() => setOpen(null)} />
+        </div>
+      ) : null}
       {scoring ? (
         <div className="chalk-rule mt-5 pt-5">
           <ScoreForm match={match} onDone={() => setOpen(null)} />

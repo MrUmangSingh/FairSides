@@ -3,6 +3,7 @@ import {
   STOPPED,
   clockMs,
   formatClock,
+  goalsOnOldSide,
   isSecondYellow,
   matchMinute,
   pauseClock,
@@ -10,6 +11,7 @@ import {
   sideOf,
   startClock,
   summarise,
+  withScorers,
 } from "./referee";
 import type { MatchEvent } from "./types";
 
@@ -74,6 +76,23 @@ describe("summarise", () => {
     const events = [first, ev("yellow", "p2"), second];
     expect(isSecondYellow(events, first)).toBe(false);
     expect(isSecondYellow(events, second)).toBe(true);
+  });
+});
+
+describe("goals after the teams change", () => {
+  const t = { a: ["x"], b: ["y"], subs: ["z"], joker: "j", version: 2 };
+
+  it("picks out goals whose scorer is now on the other side", () => {
+    const stray = ev("goal", "x", "b");
+    const events = [stray, ev("goal", "y", "b"), ev("goal", null, "a"), ev("goal", "z", "a"), ev("goal", "j", "b"), ev("yellow", "x")];
+    expect(goalsOnOldSide(events, t)).toEqual([stray]);
+    expect(goalsOnOldSide(events.slice(1), t)).toEqual([]);
+  });
+
+  it("moves only those", () => {
+    const events = [ev("goal", "x", "b"), ev("goal", "y", "a"), ev("goal", "z", "a"), ev("goal", null, "a"), ev("red", "y")];
+    expect(withScorers(events, t).map((e) => e.side)).toEqual(["a", "b", "a", "a", null]);
+    expect(goalsOnOldSide(withScorers(events, t), t)).toEqual([]);
   });
 });
 

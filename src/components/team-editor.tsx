@@ -169,7 +169,7 @@ export function TeamEditor({ matchId, teams, lookup, pins, adjustments }: Props)
         </div>
       ) : null}
 
-      <div className="mt-5 grid gap-4 sm:grid-cols-2">
+      <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
         {(["a", "b", "subs"] as const).map((zone) => (
           <ZoneColumn
             key={zone}
@@ -259,7 +259,7 @@ function ZoneColumn({
           {zone === "subs" ? "Nobody on the bench. Drop a player here to rest them." : "Empty. Drop players here."}
         </p>
       ) : (
-        <ul className={`mt-2 ${wide ? "grid gap-x-6 sm:grid-cols-2" : ""}`}>{children}</ul>
+        <ul className={`mt-2 ${wide ? "grid grid-cols-1 gap-x-6 sm:grid-cols-2" : ""}`}>{children}</ul>
       )}
       {footer}
     </section>

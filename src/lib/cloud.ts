@@ -346,6 +346,9 @@ export const rpc = {
   async finish(matchId: string, { a, b }: Score) {
     check(await supabase().rpc("finish_match", { m: matchId, a, b }));
   },
+  async moveGoals(matchId: string) {
+    check(await supabase().rpc("move_goals", { m: matchId }));
+  },
   async reopen(matchId: string) {
     check(await supabase().rpc("reopen_match", { m: matchId }));
   },

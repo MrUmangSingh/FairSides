@@ -69,6 +69,20 @@ export function sideOf(t: Teams, id: string): Side | null {
   return null;
 }
 
+/** Goals whose scorer is now on the other team. Subs and the joker can score for either side, so theirs don't count. */
+export function goalsOnOldSide(events: MatchEvent[], t: Teams): MatchEvent[] {
+  return events.filter((e) => {
+    const side = e.kind === "goal" && e.playerId ? sideOf(t, e.playerId) : null;
+    return side !== null && side !== e.side;
+  });
+}
+
+/** The events with those goals moved to the side their scorer is on now. */
+export function withScorers(events: MatchEvent[], t: Teams): MatchEvent[] {
+  const stray = new Set(goalsOnOldSide(events, t));
+  return events.map((e) => (stray.has(e) ? { ...e, side: e.side === "a" ? "b" : "a" } : e));
+}
+
 /** True when this yellow is the player's second, which sends them off. */
 export function isSecondYellow(events: MatchEvent[], event: MatchEvent): boolean {
   if (event.kind !== "yellow" || !event.playerId) return false;

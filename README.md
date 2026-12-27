@@ -68,7 +68,7 @@ Authentication → Sign In / Providers:
   view at `/matches/<id>/referee` has a match clock, the score, goals with or without a named
   scorer, yellow and red cards (a second yellow sends the player off), and a list of events to
   correct mistakes. Everyone sees the live score, scorers and cards on the match page. Only the
-  referee can write these; see `supabase/migrations/0003_referee.sql`.
+  referee can record or remove them; see `supabase/migrations/0003_referee.sql`.
 - **Editing a match (done):** the host's Edit match panel changes the size (players per side and
   total places) while the teams are open, and the name, venue, kick-off, fee and who can join at
   any time. Fewer places send the latest to join to the front of the waitlist (never the host);
@@ -86,6 +86,13 @@ Authentication → Sign In / Providers:
   the result, and the match list shows the score. Either of them can correct the score or reopen
   the match, and both are listed in the host changes. The database only allows this through
   `finish_match` and `reopen_match` (`supabase/migrations/0006_full_time.sql`).
+- **Changing teams after goals (done):** a goal counts for the side it was recorded for. If the host
+  unlocks the teams and someone who has scored ends up on the other side, locking asks whether to
+  keep the score (they switched during the match) or move the goals with their scorers (the teams
+  were wrong). Moving goes through `move_goals` and is listed in the host changes
+  (`supabase/migrations/0007_teams_goals_and_clock.sql`).
+- **The clock needs a referee:** it stops, keeping its time, when the referee steps down, the host
+  removes them, or the match is cancelled. The next referee can resume it.
 - **Not done from the plan's Phase 2 list:** dragging players in the 3D view (the editor below it
   does the moving), transferring the host role.
 - **Next, Phase 4:** advanced mode, peer ratings, Verified badge, reliability score.

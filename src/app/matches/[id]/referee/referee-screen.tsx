@@ -46,6 +46,18 @@ export function RefereeScreen({ params }: { params: Promise<{ id: string }> }) {
     );
   }
 
+  if (match.status === "cancelled") {
+    return (
+      <div className="mx-auto max-w-xl px-5 py-16">
+        <h1 className="text-3xl">This match was cancelled</h1>
+        <p className="mt-4 text-chalk-dim">There&apos;s nothing left to referee.</p>
+        <Link href={`/matches/${match.id}`} className="btn mt-6">
+          Go to the match
+        </Link>
+      </div>
+    );
+  }
+
   return <RefereeDesk match={match} players={players} />;
 }
 
