@@ -1,6 +1,24 @@
 "use client";
 
+import { bringIntoView } from "@/components/smooth-scroll";
 import { MAX_SIDE, MIN_SIDE } from "@/lib/domain/squad";
+
+/** For the input an error is about: marks it, and ties it to the message `Field` shows. */
+export const invalid = (id: string, error?: string) =>
+  error ? { "aria-invalid": true, "aria-describedby": `${id}-error` } : {};
+
+/**
+ * Takes the person to the first field with an error, which can be far above the button they
+ * pressed. Call it after setting the errors; it waits for them to be on the page.
+ */
+export function goToFirstError(form: HTMLFormElement) {
+  requestAnimationFrame(() => {
+    const field = form.querySelector<HTMLElement>('[aria-invalid="true"]');
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    bringIntoView(field);
+  });
+}
 
 export function Field({
   id,
@@ -22,7 +40,7 @@ export function Field({
       </label>
       {children}
       {error ? (
-        <p className="mt-2 text-sm text-warn" role="alert">
+        <p id={`${id}-error`} className="mt-2 text-sm text-warn" role="alert">
           {error}
         </p>
       ) : hint ? (
@@ -76,7 +94,8 @@ export function SideStepper({
 }
 
 /** "12 on the pitch and 2 subs. Anyone after that joins the waitlist." */
-export function placesHint(perSide: number, max: number): string | undefined {
+export function placesHint(perSide: number, max: number | null): string | undefined {
+  if (max === null) return undefined;
   const subs = max - perSide * 2;
   if (subs > 0) {
     return `${perSide * 2} on the pitch and ${subs} ${subs === 1 ? "sub" : "subs"}. Anyone after that joins the waitlist.`;

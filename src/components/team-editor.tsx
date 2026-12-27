@@ -14,7 +14,7 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { useState } from "react";
-import { bestSwap, compareTeams, type SwapSuggestion } from "@/lib/domain/balance";
+import { bestSwap, describeSwap } from "@/lib/domain/balance";
 import { ovr } from "@/lib/domain/ratings";
 import type { Adjustment, Player, Side, Teams, Zone } from "@/lib/domain/types";
 import { actions } from "@/lib/store";
@@ -32,15 +32,6 @@ const preferPlayers: CollisionDetection = (args) => {
   const hits = pointerWithin(args);
   const players = hits.filter((h) => String(h.id).startsWith("player:"));
   return players.length ? players : hits;
-};
-
-const gapAfter = (a: Player[], b: Player[], s: SwapSuggestion) => {
-  const out = a.find((p) => p.id === s.fromA)!;
-  const into = b.find((p) => p.id === s.fromB)!;
-  return compareTeams(
-    a.map((p) => (p === out ? into : p)),
-    b.map((p) => (p === into ? out : p)),
-  ).gap.pct;
 };
 
 interface Props {
@@ -61,7 +52,8 @@ export function TeamEditor({ matchId, teams, lookup, pins, adjustments }: Props)
   );
   const [selected, setSelected] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
-  const [asked, setAsked] = useState<{ version: number; swap: SwapSuggestion | null } | null>(null);
+  // The version of the teams a swap was asked for.
+  const [asked, setAsked] = useState<number | null>(null);
 
   const rosters: Record<Zone, Player[]> = { a: lookup(teams.a), b: lookup(teams.b), subs: lookup(teams.subs) };
   const joker = teams.joker ? (lookup([teams.joker])[0] ?? null) : null;
@@ -70,10 +62,13 @@ export function TeamEditor({ matchId, teams, lookup, pins, adjustments }: Props)
   const zoneOf = (id: string): Zone | "joker" | null =>
     teams.joker === id ? "joker" : ((["a", "b", "subs"] as const).find((z) => teams[z].includes(id)) ?? null);
 
-  // A selection or suggestion only holds for the split it was made on.
+  // A selection or suggestion only holds for the split it was made on. The swap itself is worked
+  // out afresh each time, because pins and ratings can change while the suggestion is open.
   const picked = selected && byId.has(selected) ? selected : null;
-  const suggestion = asked?.version === teams.version ? asked : null;
-  const hinted = new Set(suggestion?.swap ? [suggestion.swap.fromA, suggestion.swap.fromB] : []);
+  const suggesting = asked === teams.version;
+  const swap = suggesting ? bestSwap(rosters.a, rosters.b, pins) : null;
+  const hinted = new Set(swap ? [swap.fromA, swap.fromB] : []);
+  const anyPinned = [...rosters.a, ...rosters.b].some((p) => pins[p.id]);
 
   function tap(id: string) {
     if (!picked || picked === id || zoneOf(picked) === zoneOf(id)) {
@@ -93,7 +88,6 @@ export function TeamEditor({ matchId, teams, lookup, pins, adjustments }: Props)
     setSelected(null);
   }
 
-  const before = compareTeams(rosters.a, rosters.b).gap.pct;
   const pickedPlayer = picked ? byId.get(picked) : null;
   const held = dragging ? byId.get(dragging) : null;
 
@@ -129,31 +123,25 @@ export function TeamEditor({ matchId, teams, lookup, pins, adjustments }: Props)
           type="button"
           className="btn btn-line btn-sm"
           disabled={rosters.a.length === 0 || rosters.b.length === 0}
-          onClick={() => setAsked({ version: teams.version, swap: bestSwap(rosters.a, rosters.b, pins) })}
+          onClick={() => setAsked(teams.version)}
         >
           Suggest best swap
         </button>
       </div>
 
-      {suggestion ? (
+      {suggesting ? (
         <div className="panel mt-4 flex flex-wrap items-center gap-x-5 gap-y-3 border-glow/40 p-4" role="status">
-          {suggestion.swap ? (
+          {swap ? (
             <>
               <p className="min-w-0 flex-1">
-                Swap <strong>{byId.get(suggestion.swap.fromA)?.name}</strong> with{" "}
-                <strong>{byId.get(suggestion.swap.fromB)?.name}</strong>
-                <span className="text-chalk-dim">
-                  {" "}
-                  — the strength gap goes from {before.toFixed(1)}% to{" "}
-                  {gapAfter(rosters.a, rosters.b, suggestion.swap).toFixed(1)}%, with attack, defence and positions
-                  closer too.
-                </span>
+                Swap <strong>{byId.get(swap.fromA)?.name}</strong> with <strong>{byId.get(swap.fromB)?.name}</strong>.{" "}
+                <span className="text-chalk-dim">{describeSwap(rosters.a, rosters.b, swap)}</span>
               </p>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={() => {
-                  actions.swapPlayers(matchId, suggestion.swap!.fromA, suggestion.swap!.fromB);
+                  actions.swapPlayers(matchId, swap.fromA, swap.fromB);
                   setAsked(null);
                 }}
               >
@@ -161,7 +149,11 @@ export function TeamEditor({ matchId, teams, lookup, pins, adjustments }: Props)
               </button>
             </>
           ) : (
-            <p className="min-w-0 flex-1">No single swap makes these teams fairer.</p>
+            <p className="min-w-0 flex-1">
+              {anyPinned
+                ? "No swap makes these teams fairer without moving a pinned player."
+                : "No single swap makes these teams fairer."}
+            </p>
           )}
           <button type="button" className="btn btn-line btn-sm" onClick={() => setAsked(null)}>
             Dismiss
