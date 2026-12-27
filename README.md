@@ -56,7 +56,7 @@ Authentication → Sign In / Providers:
 - **Phase 1 (done):** profile, create/join/leave with any team size, waitlist with auto-promotion,
   live place counter, balancing (hill climbing, 200 restarts), host Generate / Shuffle / Lock,
   accounts and shared matches through Supabase.
-- **Phase 2 (done):** host rating adjustments (match-only, logged, visible to players),
+- **Phase 2 (done):** host rating adjustments (logged for the host; players see which ratings the host changed),
   drag-and-drop and tap-to-swap team editing, pins that survive a shuffle, suggest-best-swap,
   the list of host changes, odd-player modes (rolling sub, uneven teams, joker), sub rotation
   schedule, remove a player.
@@ -70,15 +70,16 @@ Authentication → Sign In / Providers:
   correct mistakes. Everyone sees the live score, scorers and cards on the match page. Only the
   referee can record or remove them; see `supabase/migrations/0003_referee.sql`.
 - **Editing a match (done):** the host's Edit match panel changes the size (players per side and
-  total places) while the teams are open, and the name, venue, kick-off, fee and who can join at
-  any time. Fewer places send the latest to join to the front of the waitlist (never the host);
+  total places) while the teams are open, and the name, venue, kick-off, length, fee and who can
+  join at any time. Fewer places send the latest to join to the front of the waitlist (never the host);
   more places move the waitlist up. Each change is listed in the host changes.
 - **Host ratings (added on request):** a rating the host sets in a match is saved as that host's
   rating for the player. When the player joins another match the same host runs, they start on
   it instead of their profile rating. Only that host can see or change it (`host_ratings`,
   `supabase/migrations/0004_host_ratings.sql`), so other hosts' matches are unaffected and the
   player can't undo it. "Only this match" keeps a change to one match; "Use their own" forgets
-  the saved rating. The host can also rate players after locking the teams, to rate how they played.
+  the saved rating. After locking the teams the host can still rate how people played; that only
+  sets how they start next time, and the match keeps the ratings its teams were picked on.
   `npm run db:test -- --pending` tries unapplied migrations inside the rolled-back test.
 - **Full time (done):** the referee or the host ends a match once its teams are locked and it has
   kicked off. The score starts from the goals recorded and can go up for any that were missed, but
@@ -93,6 +94,10 @@ Authentication → Sign In / Providers:
   (`supabase/migrations/0007_teams_goals_and_clock.sql`).
 - **The clock needs a referee:** it stops, keeping its time, when the referee steps down, the host
   removes them, or the match is cancelled. The next referee can resume it.
+- **Cancelled matches:** they stay in the match list, marked as cancelled, for the people who were in
+  them until the match's time has passed.
+- **Host changes are for the host:** the app shows the list to the host only. The plan had players
+  seeing it too.
 - **Not done from the plan's Phase 2 list:** dragging players in the 3D view (the editor below it
   does the moving), transferring the host role.
 - **Next, Phase 4:** advanced mode, peer ratings, Verified badge, reliability score.

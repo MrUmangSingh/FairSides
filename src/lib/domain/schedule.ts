@@ -1,5 +1,8 @@
 import type { Match } from "./types";
 
+/** The match lengths, in minutes, a host can pick from. The referee's whistles go by it. */
+export const MATCH_LENGTHS = [20, 30, 40, 50, 60, 70, 80, 90];
+
 /** Games start late and run over, so a match stays current for a while after its last minute. */
 const GRACE_MS = 2 * 60 * 60 * 1000;
 

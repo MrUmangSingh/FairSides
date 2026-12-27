@@ -114,6 +114,63 @@ describe("the rating log", () => {
   });
 });
 
+describe("rating after the teams are locked", () => {
+  const rating = (v: number) => ({ stats: { pace: v, stamina: v, shooting: v, passing: v, dribbling: v, defending: v }, gk: 40 });
+  const book = () => JSON.parse(box.get(KEY)!).books.host ?? {};
+
+  it("is saved for next time, and leaves this match as it was", () => {
+    setup();
+    actions.adjustRating("m", "sam", rating(70));
+    actions.lock("m");
+    const locked = saved();
+    actions.adjustRating("m", "sam", rating(40));
+    actions.adjustRating("m", "dev", rating(90));
+    expect(saved()).toEqual(locked);
+    expect(saved().adjustments.sam.stats.pace).toBe(70);
+    expect(book().sam.stats.pace).toBe(40);
+    expect(book().dev.stats.pace).toBe(90);
+  });
+
+  it("can be taken back, which only forgets the saved rating", () => {
+    setup();
+    actions.adjustRating("m", "sam", rating(70));
+    actions.lock("m");
+    actions.adjustRating("m", "sam", null);
+    expect(book().sam).toBeUndefined();
+    expect(saved().adjustments.sam.stats.pace).toBe(70);
+  });
+
+  it("can be used in this match once the host unlocks the teams", () => {
+    setup();
+    actions.lock("m");
+    actions.adjustRating("m", "sam", rating(40));
+    actions.applySavedRatings("m");
+    expect(saved().adjustments).toEqual({});
+    actions.unlock("m");
+    actions.applySavedRatings("m");
+    expect(saved().adjustments.sam.stats.pace).toBe(40);
+  });
+});
+
+describe("the match length", () => {
+  const details = { title: "T", venue: "V", datetime: "2030-01-01T20:00", perSide: 3, maxPlayers: 6, fee: 0, visibility: "public" as const };
+
+  it("is set when the match is created", () => {
+    setup();
+    const id = actions.createMatch({ ...details, minPlayers: 6, oddMode: "sub", minutes: 30 });
+    const all: Match[] = JSON.parse(box.get(KEY)!).matches;
+    expect(all.find((m) => m.id === id)?.minutes).toBe(30);
+  });
+
+  it("can be changed later without subs, even with the teams locked, and is logged", () => {
+    setup();
+    actions.lock("m");
+    actions.editMatch("m", { ...details, minutes: 40 });
+    expect(saved().minutes).toBe(40);
+    expect(saved().log[0].detail).toBe("Set the length to 40 minutes");
+  });
+});
+
 describe("goals when the teams change", () => {
   const swapped = { a: ["host", "dev"], b: ["lee", "sam"], subs: [], joker: null, version: 2 };
   const events = [goal("1", "a", "sam"), goal("2", "a", null), goal("3", "b", "lee")];

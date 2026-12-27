@@ -1,6 +1,7 @@
 "use client";
 
 import { bringIntoView } from "@/components/smooth-scroll";
+import { MATCH_LENGTHS } from "@/lib/domain/schedule";
 import { MAX_SIDE, MIN_SIDE } from "@/lib/domain/squad";
 
 /** For the input an error is about: marks it, and ties it to the message `Field` shows. */
@@ -47,6 +48,28 @@ export function Field({
         <p className="field-hint">{hint}</p>
       ) : null}
     </div>
+  );
+}
+
+export function LengthSelect({
+  id,
+  value,
+  onChange,
+  className = "",
+}: {
+  id?: string;
+  value: number;
+  onChange: (minutes: number) => void;
+  className?: string;
+}) {
+  return (
+    <select id={id} className={`input ${className}`} value={value} onChange={(e) => onChange(Number(e.target.value))}>
+      {MATCH_LENGTHS.map((n) => (
+        <option key={n} value={n}>
+          {n} minutes
+        </option>
+      ))}
+    </select>
   );
 }
 

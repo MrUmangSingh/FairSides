@@ -71,7 +71,9 @@ function MatchList({ filter }: { filter: Filter }) {
   const past = filter === "past";
 
   const visible = matches
-    .filter((m) => m.status !== "cancelled" && matchOver(m, now) === past)
+    .filter((m) => matchOver(m, now) === past)
+    // A cancelled match stays until its time has passed, for the people who were in it: that's how they find out.
+    .filter((m) => m.status !== "cancelled" || (!past && isIn(m, userId)))
     // Private matches only show to people already in them; others need the link.
     .filter((m) => m.visibility === "public" || isIn(m, userId))
     .filter((m) => {
@@ -106,6 +108,7 @@ function MatchRow({ match: m, userId, past }: { match: Match; userId: string | n
   const waiting = waitlistOf(m).length;
   const mine = m.participants.find((p) => p.userId === userId);
   const refereeing = userId !== null && m.refereeId === userId;
+  const cancelled = m.status === "cancelled";
   const state = past
     ? m.result
       ? "Full time"
@@ -150,21 +153,27 @@ function MatchRow({ match: m, userId, past }: { match: Match; userId: string | n
                 <span className="size-3 rounded-full bg-bib-b" />
               </span>
             </>
+          ) : cancelled ? (
+            <span className="block font-semibold text-warn">Cancelled</span>
           ) : (
             <span className="block font-semibold tabular-nums">
               {joined} of {m.maxPlayers} joined
             </span>
           )}
           <span className="block text-chalk-dim">
-            {past
-              ? state
-              : refereeing
-                ? "You're refereeing"
-                : mine
-                  ? mine.status === "joined"
-                    ? "You're in"
-                    : "You're on the waitlist"
-                  : state}
+            {cancelled
+              ? m.hostId === userId
+                ? "By you"
+                : "By the host"
+              : past
+                ? state
+                : refereeing
+                  ? "You're refereeing"
+                  : mine
+                    ? mine.status === "joined"
+                      ? "You're in"
+                      : "You're on the waitlist"
+                    : state}
           </span>
         </span>
       </Link>

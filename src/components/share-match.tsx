@@ -13,7 +13,8 @@ export const markCreated = (id: string) => {
 /**
  * The match's link, which is all anyone needs to open it and join (private matches included:
  * they are only kept out of the list). Big and first right after the host creates the match,
- * a single row after that.
+ * a single row after that. Once the teams are locked nobody can join, but the link still lets
+ * people follow the score or offer to referee.
  */
 export function ShareMatch({ match, placesLeft }: { match: Match; placesLeft: number }) {
   const [fresh, setFresh] = useState(() => justCreated === match.id);
@@ -22,13 +23,17 @@ export function ShareMatch({ match, placesLeft }: { match: Match; placesLeft: nu
   // The match page only renders in the browser, after the store has loaded, so these are safe.
   const canShare = typeof navigator.share === "function";
   const url = `${window.location.origin}/matches/${match.id}`;
+  const joinable = match.status === "open";
   const text = [
-    `Join ${match.title} on Fairsides`,
+    joinable ? `Join ${match.title} on Fairsides` : `${match.title} on Fairsides`,
     `${formatWhen(match.datetime)} at ${match.venue}`,
-    `${formatSize(match.perSide)}, ${formatFee(match.fee).toLowerCase()}, ${
-      placesLeft > 0 ? `${placesLeft} ${placesLeft === 1 ? "place" : "places"} left` : "full, join the waitlist"
-    }`,
+    joinable
+      ? `${formatSize(match.perSide)}, ${formatFee(match.fee).toLowerCase()}, ${
+          placesLeft > 0 ? `${placesLeft} ${placesLeft === 1 ? "place" : "places"} left` : "full, join the waitlist"
+        }`
+      : `${formatSize(match.perSide)}, teams locked. See the teams and follow the score here.`,
   ].join("\n");
+  const heading = joinable ? "Invite players" : "Share this match";
 
   useEffect(() => {
     // Only the first visit after creating counts as fresh.
@@ -87,7 +92,7 @@ export function ShareMatch({ match, placesLeft }: { match: Match; placesLeft: nu
     </div>
   );
 
-  if (fresh) {
+  if (fresh && joinable) {
     return (
       <section aria-labelledby="share-heading" className="panel mt-8 border-glow/50 p-5 sm:p-6">
         <div className="flex items-start gap-4">
@@ -115,8 +120,8 @@ export function ShareMatch({ match, placesLeft }: { match: Match; placesLeft: nu
   }
 
   return (
-    <section aria-label="Invite players" className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2">
-      <h2 className="font-sans text-sm font-semibold text-chalk-dim">Invite players</h2>
+    <section aria-label={heading} className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2">
+      <h2 className="font-sans text-sm font-semibold text-chalk-dim">{heading}</h2>
       {controls}
     </section>
   );

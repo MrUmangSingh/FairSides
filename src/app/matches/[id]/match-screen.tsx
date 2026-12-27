@@ -5,6 +5,7 @@ import Link from "next/link";
 import { use, useState } from "react";
 import { BalanceMeter, TEAM_NAMES } from "@/components/balance-meter";
 import { ResultBoard, ScoreForm } from "@/components/full-time";
+import { LengthSelect } from "@/components/form-bits";
 import { GoalsChoice } from "@/components/goals-choice";
 import { MatchSettings } from "@/components/match-settings";
 import { RatingPanel, RatingTag } from "@/components/rating-panel";
@@ -84,7 +85,11 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
             {formatSize(match.perSide)}, {formatFee(match.fee).toLowerCase()}
           </p>
         </div>
-        {cancelled || ended ? null : over ? (
+        {cancelled ? (
+          <p className="font-semibold text-warn">
+            {isHost ? "You cancelled this match." : "The host cancelled this match."}
+          </p>
+        ) : ended ? null : over ? (
           <p className="text-sm text-chalk-dim">This match has been played.</p>
         ) : match.refereeId && match.refereeId === userId ? (
           <p className="font-semibold">You&apos;re refereeing</p>
@@ -98,7 +103,7 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
       <ResultBoard match={match} players={players} userId={userId} />
 
       {ended ? null : (
-        <PlaceCounter joined={joined.length} max={match.maxPlayers} needed={over ? 0 : match.minPlayers} />
+        <PlaceCounter joined={joined.length} max={match.maxPlayers} needed={over || cancelled ? 0 : match.minPlayers} />
       )}
 
       {isHost && !cancelled && !ended ? (
@@ -114,7 +119,7 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
           </h2>
           {teams ? (
             <>
-              {!locked ? (
+              {!locked && !cancelled ? (
                 <p className="mt-2 text-sm text-chalk-dim">Draft. Players see the teams once you lock them.</p>
               ) : null}
               <div className="mt-5">
@@ -129,13 +134,15 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
             </>
           ) : (
             <p className="mt-3 max-w-sm text-chalk-dim">
-              {match.teams
-                ? "The host is still working on the teams. They appear here once locked."
-                : isHost
-                  ? joined.length < 2
-                    ? "Teams need at least two players. Share the match, or add sample players to try it out."
-                    : "Press Generate teams when you're ready. You can shuffle, swap and pin as much as you like before locking."
-                  : "The host hasn't picked teams yet."}
+              {cancelled
+                ? "There are no teams, as the match was cancelled."
+                : match.teams
+                  ? "The host is still working on the teams. They appear here once locked."
+                  : isHost
+                    ? joined.length < 2
+                      ? "Teams need at least two players. Share the match, or add sample players to try it out."
+                      : "Press Generate teams when you're ready. You can shuffle, swap and pin as much as you like before locking."
+                    : "The host hasn't picked teams yet."}
             </p>
           )}
         </section>
@@ -203,7 +210,7 @@ export function MatchScreen({ params }: { params: Promise<{ id: string }> }) {
           />
         ) : null}
 
-        {isHost && match.log.length > 0 ? <ChangeLog log={match.log} isHost={isHost} /> : null}
+        {isHost && match.log.length > 0 ? <ChangeLog log={match.log} /> : null}
       </div>
     </div>
   );
@@ -435,7 +442,6 @@ function HostBar({
   );
 }
 
-const LENGTHS = [40, 50, 60, 90];
 const INTERVALS = [5, 10, 15, 20];
 
 function Rotation({
@@ -458,17 +464,11 @@ function Rotation({
         <div className="mt-3 grid grid-cols-2 gap-3">
           <label className="text-xs text-chalk-dim">
             Match length
-            <select
-              className="input mt-1"
+            <LengthSelect
+              className="mt-1"
               value={match.minutes}
-              onChange={(e) => actions.setRotation(match.id, Number(e.target.value), match.rotateEvery)}
-            >
-              {LENGTHS.map((n) => (
-                <option key={n} value={n}>
-                  {n} minutes
-                </option>
-              ))}
-            </select>
+              onChange={(minutes) => actions.setRotation(match.id, minutes, match.rotateEvery)}
+            />
           </label>
           <label className="text-xs text-chalk-dim">
             Change every
@@ -513,7 +513,8 @@ function Rotation({
 
 const timeFmt = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
-function ChangeLog({ log, isHost }: { log: LogEntry[]; isHost: boolean }) {
+/** Host-only: a record of what they changed. */
+function ChangeLog({ log }: { log: LogEntry[] }) {
   return (
     <details className="panel group">
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 p-5 [&::-webkit-details-marker]:hidden">
@@ -526,9 +527,7 @@ function ChangeLog({ log, isHost }: { log: LogEntry[]; isHost: boolean }) {
       </summary>
       <div className="px-5 pb-5">
         <p className="text-sm text-chalk-dim">
-          {isHost
-            ? "Everything you change is listed here for the players to see."
-            : "Everything the host changes is listed here, so nothing happens in secret."}
+          Everything you change in this match is listed here. The players don&apos;t see this list.
         </p>
         <ol className="mt-3 thin-scroll max-h-96 overflow-y-auto pr-2" data-lenis-prevent>
           {log.map((entry, i) => (
