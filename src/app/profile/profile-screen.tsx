@@ -211,6 +211,7 @@ function ProfileForm({
               setError("");
             }}
             autoComplete="nickname"
+            maxLength={40}
             aria-describedby={error ? "name-error" : undefined}
             aria-invalid={error ? true : undefined}
           />

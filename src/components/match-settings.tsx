@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Field, SideStepper, goToFirstError, invalid, placesHint } from "@/components/form-bits";
+import { Field, LengthSelect, SideStepper, goToFirstError, invalid, placesHint } from "@/components/form-bits";
 import { feeProblem, placesProblem, tidyNumber, wholeNumber } from "@/lib/domain/numbers";
 import { inThePast } from "@/lib/domain/schedule";
 import { MAX_PLACES, squadMoves } from "@/lib/domain/squad";
@@ -29,6 +29,7 @@ export function MatchSettings({
   const [perSide, setPerSide] = useState(match.perSide);
   const [max, setMax] = useState(String(match.maxPlayers));
   const [fee, setFee] = useState(String(match.fee));
+  const [minutes, setMinutes] = useState(match.minutes);
   const [visibility, setVisibility] = useState(match.visibility);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -69,7 +70,7 @@ export function MatchSettings({
     if (badFee) next.fee = badFee;
     setErrors(next);
     if (Object.keys(next).length > 0 || maxPlayers === null || feeEach === null) return goToFirstError(e.currentTarget);
-    actions.editMatch(match.id, { title, venue, datetime, perSide, maxPlayers, fee: feeEach, visibility });
+    actions.editMatch(match.id, { title, venue, datetime, perSide, maxPlayers, minutes, fee: feeEach, visibility });
     onDone();
   }
 
@@ -166,24 +167,28 @@ export function MatchSettings({
             {...invalid("edit-fee", errors.fee)}
           />
         </Field>
-        <div>
-          <span className="field-label" id="edit-vis-label">
-            Who can join
-          </span>
-          <div className="choice" role="radiogroup" aria-labelledby="edit-vis-label">
-            <label>
-              <input type="radio" name="edit-vis" checked={visibility === "public"} onChange={() => setVisibility("public")} />
-              Anyone
-            </label>
-            <label>
-              <input type="radio" name="edit-vis" checked={visibility === "private"} onChange={() => setVisibility("private")} />
-              Only people with the link
-            </label>
-          </div>
+        <Field id="edit-minutes" label="Match length" hint="The referee's half-time and full-time whistles go by this.">
+          <LengthSelect id="edit-minutes" value={minutes} onChange={setMinutes} />
+        </Field>
+      </div>
+
+      <div>
+        <span className="field-label" id="edit-vis-label">
+          Who can join
+        </span>
+        <div className="choice" role="radiogroup" aria-labelledby="edit-vis-label">
+          <label>
+            <input type="radio" name="edit-vis" checked={visibility === "public"} onChange={() => setVisibility("public")} />
+            Anyone
+          </label>
+          <label>
+            <input type="radio" name="edit-vis" checked={visibility === "private"} onChange={() => setVisibility("private")} />
+            Only people with the link
+          </label>
         </div>
       </div>
 
-      <p className="text-sm text-chalk-dim">Players see what you changed in the list of host changes.</p>
+      <p className="text-sm text-chalk-dim">What you change is noted in your list of host changes.</p>
       <div className="flex flex-wrap gap-3">
         <button type="submit" className="btn">
           Save changes

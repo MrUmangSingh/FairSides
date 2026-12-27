@@ -2,8 +2,8 @@
 
 import { PageLoader } from "@/components/page-loader";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { Field, SideStepper, goToFirstError, invalid, placesHint } from "@/components/form-bits";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Field, LengthSelect, SideStepper, goToFirstError, invalid, placesHint } from "@/components/form-bits";
 import { NeedsProfile } from "@/components/needs-profile";
 import { markCreated } from "@/components/share-match";
 import { feeProblem, placesProblem, tidyNumber, wholeNumber } from "@/lib/domain/numbers";
@@ -13,9 +13,28 @@ import { ODD_MODES, type OddMode } from "@/lib/domain/types";
 import { actions, useHydrated, useStore } from "@/lib/store";
 
 export function NewMatchScreen() {
-  const router = useRouter();
   const hydrated = useHydrated();
   const { userId } = useStore();
+  const [draft, setDraft] = useState(0);
+  const startOver = useCallback(() => setDraft((n) => n + 1), []);
+
+  if (!hydrated) return <PageLoader label="Getting ready" />;
+  if (!userId) return <NeedsProfile action="host a match" />;
+  return <NewMatchForm key={draft} onUsed={startOver} />;
+}
+
+/** One form makes one match. `onUsed` is called once it has, and the page has been left. */
+function NewMatchForm({ onUsed }: { onUsed: () => void }) {
+  const router = useRouter();
+  // Next.js keeps this page and its state when you leave it. That's right for a half-filled form,
+  // but coming back to one already used would invite a duplicate, so then it asks for a new one.
+  const used = useRef(false);
+  useLayoutEffect(
+    () => () => {
+      if (used.current) onUsed();
+    },
+    [onUsed],
+  );
 
   const [title, setTitle] = useState("");
   const [venue, setVenue] = useState("");
@@ -23,18 +42,18 @@ export function NewMatchScreen() {
   const [perSide, setPerSide] = useState(6);
   // Subs default to two; the host can change the total freely.
   const [maxTyped, setMaxTyped] = useState<string | null>(null);
+  const [minutes, setMinutes] = useState(60);
   const [fee, setFee] = useState("0");
   const [visibility, setVisibility] = useState<"public" | "private">("public");
   const [oddMode, setOddMode] = useState<OddMode>("sub");
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  if (!hydrated) return <PageLoader label="Getting ready" />;
-  if (!userId) return <NeedsProfile action="host a match" />;
-
   const max = maxTyped ?? String(perSide * 2 + 2);
 
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // A second press while the match page is still opening.
+    if (used.current) return;
     const next: Record<string, string> = {};
     if (!title.trim()) next.title = "Give the match a name your group will recognise.";
     if (!venue.trim()) next.venue = "Enter where you're playing.";
@@ -56,10 +75,12 @@ export function NewMatchScreen() {
       perSide,
       maxPlayers,
       minPlayers: perSide * 2,
+      minutes,
       fee: feeEach,
       visibility,
       oddMode,
     });
+    used.current = true;
     markCreated(id);
     router.push(`/matches/${id}`);
   }
@@ -77,6 +98,7 @@ export function NewMatchScreen() {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Thursday night football"
+            maxLength={80}
             {...invalid("title", errors.title)}
           />
         </Field>
@@ -89,6 +111,7 @@ export function NewMatchScreen() {
               value={venue}
               onChange={(e) => setVenue(e.target.value)}
               placeholder="Turf or ground name"
+              maxLength={80}
               {...invalid("venue", errors.venue)}
             />
           </Field>
@@ -104,12 +127,17 @@ export function NewMatchScreen() {
           </Field>
         </div>
 
-        <div className="chalk-rule pt-8">
-          <span className="field-label" id="side-label">
-            Players per side
-          </span>
-          <SideStepper value={perSide} onChange={setPerSide} labelId="side-label" />
-          <p className="field-hint">Any size from 3-a-side to 15-a-side. You can change it later.</p>
+        <div className="chalk-rule grid gap-8 pt-8 sm:grid-cols-2">
+          <div>
+            <span className="field-label" id="side-label">
+              Players per side
+            </span>
+            <SideStepper value={perSide} onChange={setPerSide} labelId="side-label" />
+            <p className="field-hint">Any size from 3-a-side to 15-a-side. You can change it later.</p>
+          </div>
+          <Field id="minutes" label="Match length" hint="The referee's half-time and full-time whistles go by this.">
+            <LengthSelect id="minutes" value={minutes} onChange={setMinutes} />
+          </Field>
         </div>
 
         <div className="grid gap-8 sm:grid-cols-2">

@@ -25,6 +25,9 @@ export function RatingTag({ adjustment, host }: { adjustment?: Adjustment; host:
  * rating for that player: the next time they join a match this host runs, they start
  * on it instead of their profile rating. "Only this match" keeps a change to this match.
  * The profile itself is never touched, and every change is logged.
+ *
+ * Once the teams are locked it only sets the saved ratings, from how people played: this
+ * match keeps the ratings its teams were picked on.
  */
 export function RatingPanel({
   matchId,
@@ -39,17 +42,20 @@ export function RatingPanel({
   adjustments: Record<string, Adjustment>;
   /** The host's saved ratings. */
   book: RatingBook;
-  /** Teams are locked: ratings no longer move anyone, but are still saved for next time. */
+  /** Teams are locked: ratings are only for next time. */
   locked: boolean;
 }) {
-  const saved = players.filter((p) => adjustments[p.id] && !adjustments[p.id].once).length;
-  const once = players.filter((p) => adjustments[p.id]?.once).length;
+  const ratings = locked ? book : adjustments;
+  const saved = players.filter((p) => ratings[p.id] && !ratings[p.id].once).length;
+  const once = players.filter((p) => ratings[p.id]?.once).length;
   const own = players.length - saved - once;
-  const unused = savedNotUsed(
-    players.map((p) => p.id),
-    adjustments,
-    book,
-  );
+  const unused = locked
+    ? []
+    : savedNotUsed(
+        players.map((p) => p.id),
+        adjustments,
+        book,
+      );
   const summary = [
     saved ? `${saved} on your rating` : "",
     once ? `${once} for this match only` : "",
@@ -67,12 +73,19 @@ export function RatingPanel({
       </summary>
       <div className="px-5 pb-5">
         <p className="max-w-2xl text-sm text-chalk-dim">
-          {locked
-            ? "The teams are locked, so changes here won't move anyone. Rate people on how they actually played. "
-            : "Know someone is better or worse than they say? Set what you think here. "}
-          Your rating is saved, and they start on it the next time they join a match you host. Tick{" "}
-          <span className="text-chalk">Only this match</span> first for a one-off. Their profile is never changed,
-          and every change shows in the list of host changes.
+          {locked ? (
+            <>
+              Rate people on how they actually played. They start on your rating the next time they join a match you
+              host. This match and its teams keep the ratings they were picked on, and nobody&apos;s profile is changed.
+            </>
+          ) : (
+            <>
+              Know someone is better or worse than they say? Set what you think here. Your rating is saved, and they
+              start on it the next time they join a match you host. Tick{" "}
+              <span className="text-chalk">Only this match</span> first for a one-off. Their profile is never changed,
+              and every change shows in the list of host changes.
+            </>
+          )}
         </p>
 
         {unused.length > 0 ? (
@@ -90,7 +103,14 @@ export function RatingPanel({
 
         <ul className="mt-4 grid gap-x-10 lg:grid-cols-2">
           {players.map((p) => (
-            <RatingRow key={p.id} matchId={matchId} player={p} adjustment={adjustments[p.id]} saved={book[p.id]} />
+            <RatingRow
+              key={p.id}
+              matchId={matchId}
+              player={p}
+              adjustment={ratings[p.id]}
+              saved={book[p.id]}
+              locked={locked}
+            />
           ))}
         </ul>
       </div>
@@ -103,11 +123,13 @@ function RatingRow({
   player,
   adjustment,
   saved,
+  locked,
 }: {
   matchId: string;
   player: Player;
   adjustment?: Adjustment;
   saved?: Adjustment;
+  locked: boolean;
 }) {
   const now = withAdjustment(player, adjustment);
   const own = Math.round(ovr(player));
@@ -150,21 +172,23 @@ function RatingRow({
         onChange={(e) => set(shiftToOvr(now, Number(e.target.value)))}
       />
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-        <label className="flex cursor-pointer items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="size-4 accent-[var(--color-warn)]"
-            checked={once}
-            onChange={(e) =>
-              actions.adjustRating(
-                matchId,
-                player.id,
-                e.target.checked ? { ...toSaved(now), once: true } : toSaved(now),
-              )
-            }
-          />
-          Only this match
-        </label>
+        {locked ? null : (
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="size-4 accent-[var(--color-warn)]"
+              checked={once}
+              onChange={(e) =>
+                actions.adjustRating(
+                  matchId,
+                  player.id,
+                  e.target.checked ? { ...toSaved(now), once: true } : toSaved(now),
+                )
+              }
+            />
+            Only this match
+          </label>
+        )}
         {offSaved ? (
           <button
             type="button"
@@ -178,7 +202,11 @@ function RatingRow({
           <button
             type="button"
             className="ml-auto text-sm text-chalk-dim underline underline-offset-4 hover:text-chalk"
-            title="Puts them back on their profile rating and forgets your saved rating for them"
+            title={
+              locked
+                ? "Forgets your saved rating, so they start on their profile rating next time"
+                : "Puts them back on their profile rating and forgets your saved rating for them"
+            }
             onClick={() => actions.adjustRating(matchId, player.id, null)}
           >
             Use their own {own}

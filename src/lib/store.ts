@@ -24,7 +24,7 @@ import type {
 } from "./domain/types";
 
 /** What the host can change after creating a match. */
-export type MatchSettings = Pick<Match, "title" | "venue" | "datetime" | "perSide" | "maxPlayers" | "fee" | "visibility">;
+export type MatchSettings = Pick<Match, "title" | "venue" | "datetime" | "perSide" | "maxPlayers" | "minutes" | "fee" | "visibility">;
 
 /**
  * The app's data layer. Screens read one State object and call actions; every
@@ -477,7 +477,7 @@ export const actions = {
   },
 
   createMatch(
-    input: Pick<Match, "title" | "venue" | "datetime" | "perSide" | "maxPlayers" | "minPlayers" | "fee" | "visibility" | "oddMode">,
+    input: Pick<Match, "title" | "venue" | "datetime" | "perSide" | "maxPlayers" | "minPlayers" | "minutes" | "fee" | "visibility" | "oddMode">,
   ): string {
     const s = read();
     if (!s.userId) throw new Error("Create a profile first");
@@ -493,7 +493,6 @@ export const actions = {
       // The host starts on their own saved rating of themselves, if they have one.
       adjustments: withSaved([s.userId], {}, s.books[s.userId] ?? {}),
       log: [],
-      minutes: 60,
       rotateEvery: 10,
       refereeId: null,
       clock: STOPPED,
@@ -670,6 +669,9 @@ export const actions = {
    * saved rating for them, which their next matches with this host start from,
    * unless `adjustment.once` marks it as a one-off. null puts the player back
    * on their profile rating and forgets the saved one too.
+   *
+   * Once the teams are locked only the saved rating changes: the match keeps the
+   * ratings its teams were picked on, so the balance everyone sees stays as it was.
    */
   adjustRating(matchId: string, playerId: string, adjustment: Adjustment | null) {
     const s = read();
@@ -677,7 +679,7 @@ export const actions = {
     if (!match || !canRate(match) || match.hostId !== s.userId) return;
     updateMatch(matchId, (m, players) => {
       const player = players[playerId];
-      if (!player) return m;
+      if (!player || m.status !== "open") return m;
       const adjustments = { ...m.adjustments };
       if (adjustment) adjustments[playerId] = adjustment;
       else delete adjustments[playerId];
@@ -708,7 +710,7 @@ export const actions = {
     const s = read();
     const book = s.books[s.userId ?? ""] ?? {};
     updateMatch(matchId, (m, players) => {
-      if (!canRate(m) || m.hostId !== s.userId) return m;
+      if (m.status !== "open" || m.hostId !== s.userId) return m;
       const ids = savedNotUsed(joinedOf(m).map((p) => p.userId), m.adjustments, book);
       if (ids.length === 0) return m;
       const adjustments = { ...m.adjustments, ...Object.fromEntries(ids.map((id) => [id, toSaved(book[id])])) };
@@ -729,8 +731,8 @@ export const actions = {
 
   /**
    * Host only: changes the match after it was created. The size can change while
-   * the teams are open; the details (name, venue, time, fee, who can join) any
-   * time before the match is cancelled.
+   * the teams are open; the details (name, venue, time, length, fee, who can join)
+   * any time before the match is cancelled.
    */
   editMatch(matchId: string, changes: MatchSettings) {
     updateMatch(matchId, (m, players) => {
@@ -743,6 +745,7 @@ export const actions = {
         title: changes.title.trim() || m.title,
         venue: changes.venue.trim() || m.venue,
         datetime: changes.datetime || m.datetime,
+        minutes: changes.minutes,
         fee: Math.max(0, Math.round(changes.fee)),
         visibility: changes.visibility,
         perSide,
@@ -762,6 +765,7 @@ export const actions = {
       if (next.title !== m.title) said.push(`renamed it "${next.title}"`);
       if (next.venue !== m.venue) said.push(`moved it to ${next.venue}`);
       if (next.datetime !== m.datetime) said.push(`moved kick-off to ${formatWhen(next.datetime)}`);
+      if (next.minutes !== m.minutes) said.push(`set the length to ${next.minutes} minutes`);
       if (next.fee !== m.fee) said.push(`set the fee to ${formatFee(next.fee).toLowerCase()}`);
       if (next.visibility !== m.visibility) said.push(next.visibility === "private" ? "made it private" : "made it public");
       if (said.length === 0) return m;
@@ -911,7 +915,7 @@ export const actions = {
   },
 };
 
-/** The host rates players while the teams are open, and from then on to rate how people played. */
+/** The host rates players for this match while the teams are open, and from then on for their next one. */
 export const canRate = (m: Match) => m.status !== "cancelled";
 
 /** Who can call full time, correct the score and reopen the match (the database checks the same). */

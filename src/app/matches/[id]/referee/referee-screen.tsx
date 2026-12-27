@@ -225,15 +225,22 @@ function MatchClock({ match }: { match: Match }) {
     if (!clock.running || !("wakeLock" in navigator)) return;
     let lock: WakeLockSentinel | null = null;
     let gone = false;
-    navigator.wakeLock
-      .request("screen")
-      .then((l) => {
-        if (gone) l.release().catch(() => {});
-        else lock = l;
-      })
-      .catch(() => {});
+    // The browser lets go whenever the page is hidden, so ask again each time it's back.
+    const hold = () => {
+      if (document.visibilityState !== "visible") return;
+      navigator.wakeLock
+        .request("screen")
+        .then((l) => {
+          if (gone) l.release().catch(() => {});
+          else lock = l;
+        })
+        .catch(() => {});
+    };
+    hold();
+    document.addEventListener("visibilitychange", hold);
     return () => {
       gone = true;
+      document.removeEventListener("visibilitychange", hold);
       lock?.release().catch(() => {});
     };
   }, [clock.running]);
