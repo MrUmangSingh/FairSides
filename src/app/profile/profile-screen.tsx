@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AccountPanel } from "@/components/account";
+import { goToFirstError } from "@/components/form-bits";
 import { PlayerCard } from "@/components/player-card";
 import { SignIn } from "@/components/sign-in";
 import { ovrFor } from "@/lib/domain/ratings";
@@ -156,10 +157,11 @@ function ProfileForm({
   const keeps = canGk || primaryPos === "GK";
   const overall = Math.round(ovrFor(stats, gk, primaryPos));
 
-  function save(e: React.FormEvent) {
+  function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!name.trim()) {
       setError("Enter the name your teammates know you by.");
+      goToFirstError(e.currentTarget);
       return;
     }
     actions.saveProfile({

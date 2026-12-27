@@ -1,3 +1,4 @@
+import { formatList } from "../format";
 import { attack, defense, ovr } from "./ratings";
 import type { OddMode, Player, Side, Teams } from "./types";
 
@@ -338,3 +339,57 @@ export function bestSwap(teamA: Player[], teamB: Player[], pins: Record<string, 
   }
   return found;
 }
+
+/**
+ * What a swap does to the two sides, in words. The best swap is best overall, so it can
+ * still widen one gap to close a bigger one; this says so. It goes by the rounded numbers
+ * the balance meter shows, so the two never disagree.
+ */
+export function describeSwap(teamA: Player[], teamB: Player[], swap: SwapSuggestion): string {
+  const out = teamA.find((p) => p.id === swap.fromA);
+  const into = teamB.find((p) => p.id === swap.fromB);
+  if (!out || !into) return "";
+  const newA = teamA.map((p) => (p === out ? into : p));
+  const newB = teamB.map((p) => (p === into ? out : p));
+  const before = compareTeams(teamA, teamB);
+  const after = compareTeams(newA, newB);
+
+  const said: string[] = [];
+  const [was, is] = [before.gap.pct.toFixed(1), after.gap.pct.toFixed(1)];
+  if (was === is) said.push(`The strength gap stays at ${is}%.`);
+  else said.push(`The strength gap goes ${Number(is) < Number(was) ? "down" : "up"} from ${was}% to ${is}%.`);
+
+  const closer: string[] = [];
+  const wider: string[] = [];
+  const compare = (name: string, change: number) => {
+    if (change < 0) closer.push(name);
+    if (change > 0) wider.push(name);
+  };
+  for (const [key, name] of [["attack", "attack"], ["defense", "defence"], ["stamina", "stamina"]] as const) {
+    const shown = (c: Comparison) => Math.abs(Math.round(c.a[key]) - Math.round(c.b[key]));
+    const real = (c: Comparison) => Math.abs(c.a[key] - c.b[key]);
+    const change = shown(after) - shown(before);
+    // Rounding alone can move the shown gap the wrong way; then neither is worth claiming.
+    if (Math.sign(change) === Math.sign(real(after) - real(before))) compare(name, change);
+  }
+  compare("positions", positionGap(newA, newB) - positionGap(teamA, teamB));
+
+  const even = (names: string[], how: string) =>
+    `${formatList(names)} ${names.length > 1 || names[0] === "positions" ? "become" : "becomes"} ${how} even`;
+  const parts = [closer.length ? even(closer, "more") : "", wider.length ? even(wider, "less") : ""].filter(Boolean);
+  if (parts.length) said.push(`${sentence(parts.join(", but "))}.`);
+
+  const keepers = (t: Player[]) => t.some((p) => rate(p).canGk);
+  const covered = (a: Player[], b: Player[]) => Number(keepers(a)) + Number(keepers(b));
+  const cover = covered(newA, newB) - covered(teamA, teamB);
+  if (cover > 0) said.push("Both sides get a keeper.");
+  if (cover < 0) said.push("One side is left without a keeper.");
+  if (was === is && said.length === 1) said.push("The improvement is too small to show in the numbers.");
+  return said.join(" ");
+}
+
+const sentence = (text: string) => text[0].toUpperCase() + text.slice(1);
+
+/** How many outfield positions the two sides don't match in. */
+const positionGap = (a: Player[], b: Player[]) =>
+  (["DEF", "MID", "FWD"] as const).reduce((n, pos) => n + Math.abs(count(a.map(rate), pos) - count(b.map(rate), pos)), 0);

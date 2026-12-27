@@ -3,9 +3,10 @@
 import { PageLoader } from "@/components/page-loader";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Field, SideStepper, placesHint } from "@/components/form-bits";
+import { Field, SideStepper, goToFirstError, invalid, placesHint } from "@/components/form-bits";
 import { NeedsProfile } from "@/components/needs-profile";
 import { markCreated } from "@/components/share-match";
+import { feeProblem, placesProblem, tidyNumber, wholeNumber } from "@/lib/domain/numbers";
 import { inThePast } from "@/lib/domain/schedule";
 import { MAX_PLACES } from "@/lib/domain/squad";
 import { ODD_MODES, type OddMode } from "@/lib/domain/types";
@@ -21,8 +22,8 @@ export function NewMatchScreen() {
   const [datetime, setDatetime] = useState("");
   const [perSide, setPerSide] = useState(6);
   // Subs default to two; the host can change the total freely.
-  const [maxPlayers, setMaxPlayers] = useState<number | null>(null);
-  const [fee, setFee] = useState(0);
+  const [maxTyped, setMaxTyped] = useState<string | null>(null);
+  const [fee, setFee] = useState("0");
   const [visibility, setVisibility] = useState<"public" | "private">("public");
   const [oddMode, setOddMode] = useState<OddMode>("sub");
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -30,28 +31,32 @@ export function NewMatchScreen() {
   if (!hydrated) return <PageLoader label="Getting ready" />;
   if (!userId) return <NeedsProfile action="host a match" />;
 
-  const max = maxPlayers ?? perSide * 2 + 2;
+  const max = maxTyped ?? String(perSide * 2 + 2);
 
-  function submit(e: React.FormEvent) {
+  function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const next: Record<string, string> = {};
     if (!title.trim()) next.title = "Give the match a name your group will recognise.";
     if (!venue.trim()) next.venue = "Enter where you're playing.";
     if (!datetime) next.datetime = "Pick a date and kick-off time.";
     else if (inThePast(datetime, Date.now())) next.datetime = "That time has already passed. Pick one in the future.";
-    if (max < perSide * 2) next.max = `A ${perSide}-a-side match needs at least ${perSide * 2} places.`;
-    if (max > MAX_PLACES) next.max = `A match can have up to ${MAX_PLACES} places.`;
+    const maxPlayers = wholeNumber(max);
+    const feeEach = wholeNumber(fee);
+    const badMax = placesProblem(max, perSide);
+    const badFee = feeProblem(fee);
+    if (badMax) next.max = badMax;
+    if (badFee) next.fee = badFee;
     setErrors(next);
-    if (Object.keys(next).length > 0) return;
+    if (Object.keys(next).length > 0 || maxPlayers === null || feeEach === null) return goToFirstError(e.currentTarget);
 
     const id = actions.createMatch({
       title: title.trim(),
       venue: venue.trim(),
       datetime,
       perSide,
-      maxPlayers: max,
+      maxPlayers,
       minPlayers: perSide * 2,
-      fee,
+      fee: feeEach,
       visibility,
       oddMode,
     });
@@ -72,6 +77,7 @@ export function NewMatchScreen() {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Thursday night football"
+            {...invalid("title", errors.title)}
           />
         </Field>
 
@@ -83,6 +89,7 @@ export function NewMatchScreen() {
               value={venue}
               onChange={(e) => setVenue(e.target.value)}
               placeholder="Turf or ground name"
+              {...invalid("venue", errors.venue)}
             />
           </Field>
           <Field id="datetime" label="Date and kick-off" error={errors.datetime}>
@@ -92,6 +99,7 @@ export function NewMatchScreen() {
               className="input"
               value={datetime}
               onChange={(e) => setDatetime(e.target.value)}
+              {...invalid("datetime", errors.datetime)}
             />
           </Field>
         </div>
@@ -109,7 +117,7 @@ export function NewMatchScreen() {
             id="max"
             label="Total places"
             error={errors.max}
-            hint={placesHint(perSide, max)}
+            hint={placesHint(perSide, wholeNumber(max))}
           >
             <input
               id="max"
@@ -119,10 +127,11 @@ export function NewMatchScreen() {
               min={perSide * 2}
               max={MAX_PLACES}
               value={max}
-              onChange={(e) => setMaxPlayers(Number(e.target.value))}
+              onChange={(e) => setMaxTyped(tidyNumber(e.target.value))}
+              {...invalid("max", errors.max)}
             />
           </Field>
-          <Field id="fee" label="Fee per player (₹)" hint="Leave at 0 if the game is free.">
+          <Field id="fee" label="Fee per player (₹)" error={errors.fee} hint="Leave at 0 if the game is free.">
             <input
               id="fee"
               type="number"
@@ -131,7 +140,8 @@ export function NewMatchScreen() {
               min={0}
               step={10}
               value={fee}
-              onChange={(e) => setFee(Math.max(0, Number(e.target.value)))}
+              onChange={(e) => setFee(tidyNumber(e.target.value))}
+              {...invalid("fee", errors.fee)}
             />
           </Field>
         </div>

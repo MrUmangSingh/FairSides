@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Field, SideStepper, placesHint } from "@/components/form-bits";
+import { Field, SideStepper, goToFirstError, invalid, placesHint } from "@/components/form-bits";
+import { feeProblem, placesProblem, tidyNumber, wholeNumber } from "@/lib/domain/numbers";
 import { inThePast } from "@/lib/domain/schedule";
 import { MAX_PLACES, squadMoves } from "@/lib/domain/squad";
 import type { Match, Player } from "@/lib/domain/types";
@@ -26,19 +27,19 @@ export function MatchSettings({
   const [venue, setVenue] = useState(match.venue);
   const [datetime, setDatetime] = useState(match.datetime);
   const [perSide, setPerSide] = useState(match.perSide);
-  const [max, setMax] = useState(match.maxPlayers);
-  const [fee, setFee] = useState(match.fee);
+  const [max, setMax] = useState(String(match.maxPlayers));
+  const [fee, setFee] = useState(String(match.fee));
   const [visibility, setVisibility] = useState(match.visibility);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Changing the side size keeps the same number of subs.
   const changeSide = (next: number) => {
-    setMax((m) => Math.min(MAX_PLACES, Math.max(next * 2, m + (next - perSide) * 2)));
+    setMax((m) => String(Math.min(MAX_PLACES, Math.max(next * 2, (wholeNumber(m) ?? 0) + (next - perSide) * 2))));
     setPerSide(next);
   };
 
-  const validMax = max >= perSide * 2 && max <= MAX_PLACES;
-  const moves = validMax ? squadMoves(match.participants, max, match.hostId) : { toWaitlist: [], promoted: [] };
+  const places = placesProblem(max, perSide) ? null : wholeNumber(max);
+  const moves = places !== null ? squadMoves(match.participants, places, match.hostId) : { toWaitlist: [], promoted: [] };
   const name = (id: string) => players[id]?.name ?? "A player";
   const effects: string[] = [];
   if (moves.toWaitlist.length) {
@@ -52,7 +53,7 @@ export function MatchSettings({
     effects.push("Your draft teams will be cleared; generate them again after saving.");
   }
 
-  function save(e: React.FormEvent) {
+  function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const next: Record<string, string> = {};
     if (!title.trim()) next.title = "Give the match a name your group will recognise.";
@@ -60,11 +61,15 @@ export function MatchSettings({
     if (!datetime) next.datetime = "Pick a date and kick-off time.";
     // A match already played can still have its name or fee put right.
     else if (datetime !== match.datetime && inThePast(datetime, Date.now())) next.datetime = "That time has already passed. Pick one in the future.";
-    if (max < perSide * 2) next.max = `A ${perSide}-a-side match needs at least ${perSide * 2} places.`;
-    if (max > MAX_PLACES) next.max = `A match can have up to ${MAX_PLACES} places.`;
+    const maxPlayers = wholeNumber(max);
+    const feeEach = wholeNumber(fee);
+    const badMax = placesProblem(max, perSide);
+    const badFee = feeProblem(fee);
+    if (badMax) next.max = badMax;
+    if (badFee) next.fee = badFee;
     setErrors(next);
-    if (Object.keys(next).length > 0) return;
-    actions.editMatch(match.id, { title, venue, datetime, perSide, maxPlayers: max, fee, visibility });
+    if (Object.keys(next).length > 0 || maxPlayers === null || feeEach === null) return goToFirstError(e.currentTarget);
+    actions.editMatch(match.id, { title, venue, datetime, perSide, maxPlayers, fee: feeEach, visibility });
     onDone();
   }
 
@@ -85,7 +90,7 @@ export function MatchSettings({
           id="edit-max"
           label="Total places"
           error={errors.max}
-          hint={sizeOpen ? placesHint(perSide, max) : undefined}
+          hint={sizeOpen ? placesHint(perSide, wholeNumber(max)) : undefined}
         >
           <input
             id="edit-max"
@@ -96,7 +101,8 @@ export function MatchSettings({
             max={MAX_PLACES}
             value={max}
             disabled={!sizeOpen}
-            onChange={(e) => setMax(Number(e.target.value))}
+            onChange={(e) => setMax(tidyNumber(e.target.value))}
+            {...invalid("edit-max", errors.max)}
           />
         </Field>
       </div>
@@ -113,12 +119,26 @@ export function MatchSettings({
       )}
 
       <Field id="edit-title" label="Match name" error={errors.title}>
-        <input id="edit-title" className="input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} />
+        <input
+          id="edit-title"
+          className="input"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          maxLength={80}
+          {...invalid("edit-title", errors.title)}
+        />
       </Field>
 
       <div className="grid gap-7 sm:grid-cols-2">
         <Field id="edit-venue" label="Venue" error={errors.venue}>
-          <input id="edit-venue" className="input" value={venue} onChange={(e) => setVenue(e.target.value)} maxLength={80} />
+          <input
+            id="edit-venue"
+            className="input"
+            value={venue}
+            onChange={(e) => setVenue(e.target.value)}
+            maxLength={80}
+            {...invalid("edit-venue", errors.venue)}
+          />
         </Field>
         <Field id="edit-datetime" label="Date and kick-off" error={errors.datetime}>
           <input
@@ -127,12 +147,13 @@ export function MatchSettings({
             className="input"
             value={datetime}
             onChange={(e) => setDatetime(e.target.value)}
+            {...invalid("edit-datetime", errors.datetime)}
           />
         </Field>
       </div>
 
       <div className="grid gap-7 sm:grid-cols-2">
-        <Field id="edit-fee" label="Fee per player (₹)">
+        <Field id="edit-fee" label="Fee per player (₹)" error={errors.fee}>
           <input
             id="edit-fee"
             type="number"
@@ -141,7 +162,8 @@ export function MatchSettings({
             min={0}
             step={10}
             value={fee}
-            onChange={(e) => setFee(Math.max(0, Number(e.target.value)))}
+            onChange={(e) => setFee(tidyNumber(e.target.value))}
+            {...invalid("edit-fee", errors.fee)}
           />
         </Field>
         <div>

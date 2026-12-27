@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { balanceTeams, bestSwap, compareTeams, strengthGap, summarize } from "./balance";
+import { balanceTeams, bestSwap, compareTeams, describeSwap, strengthGap, summarize } from "./balance";
 import { formation } from "./formation";
 import { ovrFor, shiftToOvr, withAdjustment } from "./ratings";
 import { rotationSchedule } from "./rotation";
 import { SAMPLE_PLAYERS } from "./samples";
+import type { Player } from "./types";
 
 const byId = new Map(SAMPLE_PLAYERS.map((p) => [p.id, p]));
 const team = (ids: string[]) => ids.map((id) => byId.get(id)!);
@@ -188,6 +189,63 @@ describe("pins and swaps", () => {
     const sorted = players.toSorted((x, y) => ovrFor(y.stats, y.gk, y.primaryPos) - ovrFor(x.stats, x.gk, x.primaryPos));
     const pins = Object.fromEntries(sorted.slice(0, 7).map((p) => [p.id, "a" as const]));
     expect(bestSwap(sorted.slice(0, 7), sorted.slice(7), pins)).toBeNull();
+  });
+
+  it("only says of a swap what the swap does", () => {
+    const positions = (a: Player[], b: Player[]) =>
+      ["DEF", "MID", "FWD"].reduce(
+        (n, pos) => n + Math.abs(a.filter((p) => p.primaryPos === pos).length - b.filter((p) => p.primaryPos === pos).length),
+        0,
+      );
+    let wider = 0;
+    for (let seed = 1; seed <= 300; seed++) {
+      const rng = seeded(seed);
+      const mixed = players.map((p) => ({ p, at: rng() })).sort((x, y) => x.at - y.at).map((x) => x.p);
+      // Level sides and sides one apart.
+      const a = mixed.slice(0, 7);
+      const b = mixed.slice(7, 13 + (seed % 2));
+      const swap = bestSwap(a, b);
+      if (!swap) continue;
+      const out = a.find((p) => p.id === swap.fromA)!;
+      const into = b.find((p) => p.id === swap.fromB)!;
+      const newA = a.map((p) => (p === out ? into : p));
+      const newB = b.map((p) => (p === into ? out : p));
+      const [was, is] = [compareTeams(a, b), compareTeams(newA, newB)];
+      const text = describeSwap(a, b, swap);
+
+      const [from, to] = [was.gap.pct.toFixed(1), is.gap.pct.toFixed(1)];
+      if (from === to) expect(text).toContain(`stays at ${to}%`);
+      else expect(text).toContain(`${Number(to) < Number(from) ? "down" : "up"} from ${from}% to ${to}%`);
+
+      const [, more = "", less = ""] = /%\. (?:([^.]*?) becomes? more even)?(?:, but )?(?:([^.]*?) becomes? less even)?/.exec(text)!;
+      const change = {
+        attack: Math.abs(is.a.attack - is.b.attack) - Math.abs(was.a.attack - was.b.attack),
+        defence: Math.abs(is.a.defense - is.b.defense) - Math.abs(was.a.defense - was.b.defense),
+        stamina: Math.abs(is.a.stamina - is.b.stamina) - Math.abs(was.a.stamina - was.b.stamina),
+        positions: positions(newA, newB) - positions(a, b),
+      };
+      for (const [name, by] of Object.entries(change)) {
+        if (more.toLowerCase().includes(name)) expect(by, text).toBeLessThan(0);
+        if (less.toLowerCase().includes(name)) expect(by, text).toBeGreaterThan(0);
+        // Anything that moves by more than rounding can hide has to be mentioned.
+        if (Math.abs(by) > 2) expect((by < 0 ? more : less).toLowerCase(), text).toContain(name);
+      }
+      if (less) wider++;
+    }
+    // The claim this replaced, that everything gets closer, was untrue for most of these.
+    expect(wider).toBeGreaterThan(50);
+  });
+
+  it("says when a swap changes who has a keeper", () => {
+    const outfield = players.filter((p) => !p.canGk && p.primaryPos !== "GK");
+    const keepers = players.filter((p) => p.canGk || p.primaryPos === "GK");
+    const a = [...keepers.slice(0, 2), ...outfield.slice(0, 3)];
+    const b = outfield.slice(3, 8);
+    expect(describeSwap(a, b, { fromA: a[0].id, fromB: b[0].id })).toContain("Both sides get a keeper.");
+    const c = [keepers[0], ...outfield.slice(0, 4)];
+    const d = [keepers[1], ...outfield.slice(4, 8)];
+    expect(describeSwap(c, d, { fromA: c[0].id, fromB: d[1].id })).toContain("One side is left without a keeper.");
+    expect(describeSwap(c, d, { fromA: c[1].id, fromB: d[1].id })).not.toContain("keeper");
   });
 });
 
