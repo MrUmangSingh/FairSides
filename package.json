@@ -9,7 +9,8 @@
     "lint": "eslint",
     "test": "vitest run",
     "db:migrate": "node scripts/migrate.mjs",
-    "db:test": "node scripts/test-rls.cjs"
+    "db:test": "node scripts/test-rls.cjs",
+    "db:test:training": "node scripts/test-rls-training.cjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -19,6 +20,7 @@
     "html-to-image": "^1.11.13",
     "lenis": "^1.3.27",
     "next": "16.4.6",
+    "openai": "^7.82.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "three": "^0.187.0"

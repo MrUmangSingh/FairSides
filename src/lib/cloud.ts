@@ -1,8 +1,9 @@
 "use client";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { cleanRating, cleanStats } from "./domain/ratings";
+import { cleanRating } from "./domain/ratings";
 import { STOPPED } from "./domain/referee";
+import { toPlayer } from "./player-row";
 import type { Adjustment, Clock, LogEntry, Match, MatchEvent, Participant, Player, RatingBook, Score, Teams } from "./domain/types";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -53,19 +54,6 @@ function check<T>(res: { data: T; error: { message: string } | null }): T {
   if (res.error) throw new Error(res.error.message);
   return res.data;
 }
-
-const toPlayer = (r: Row): Player => ({
-  id: r.id,
-  name: r.name,
-  stats: cleanStats(r.stats),
-  gk: r.gk,
-  primaryPos: r.primary_pos,
-  secondaryPos: r.secondary_pos,
-  foot: r.foot,
-  canGk: r.can_gk,
-  playstyle: r.playstyle,
-  ...(r.sample ? { sample: true } : {}),
-});
 
 const playerRow = (p: Player, owner: string) => ({
   id: p.id,

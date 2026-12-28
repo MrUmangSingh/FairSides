@@ -11,17 +11,21 @@ export function SiteHeader() {
 
   return (
     <header className="sticky top-0 z-40 h-[4.5rem] border-b border-white/5 bg-turf/55 backdrop-blur-xl">
-      <div className="mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-5">
+      <div className="mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-2 px-3 sm:gap-4 sm:px-5">
       <Link href="/" className="flex items-center gap-2.5" aria-label="Fairsides home">
         <span aria-hidden className="flex">
           <span className="size-4 rounded-full bg-bib-a" />
           <span className="-ml-1.5 size-4 rounded-full bg-bib-b" />
         </span>
-        <span className="font-display text-lg font-extrabold leading-none tracking-tight">Fairsides</span>
+        {/* The smallest phones have room for the two bibs only; the link is still named. */}
+        <span className="font-display text-base font-extrabold leading-none tracking-tight max-[359px]:hidden sm:text-lg">Fairsides</span>
       </Link>
-      <nav className="flex items-center gap-1 whitespace-nowrap text-sm font-medium sm:gap-3">
-        <Link href="/matches" className="rounded px-2 py-2 hover:underline underline-offset-4">
+      <nav className="flex items-center whitespace-nowrap text-sm font-medium sm:gap-3">
+        <Link href="/matches" className="rounded px-1.5 py-2 sm:px-2 hover:underline underline-offset-4">
           Matches
+        </Link>
+        <Link href="/coach" className="mr-1.5 rounded px-1.5 py-2 sm:mr-0 sm:px-2 hover:underline underline-offset-4">
+          Coach
         </Link>
         <Link href="/matches/new" className="hidden rounded px-2 py-2 hover:underline underline-offset-4 sm:block">
           Create match
