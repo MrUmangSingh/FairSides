@@ -222,6 +222,13 @@ export function AccountMenu({ me }: { me: Player }) {
               </svg>
               Edit player card
             </Link>
+            <Link href="/coach" className="account-menu-item" onClick={() => setOpen(false)}>
+              <svg viewBox="0 0 20 20" className="size-4 opacity-70" aria-hidden>
+                <path d="M8.2 4.5 4 15.5h8.4L8.2 4.5ZM5.6 11.5h5.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+                <circle cx="15.5" cy="13.5" r="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
+              Training plan
+            </Link>
             <Link href="/matches" className="account-menu-item" onClick={() => setOpen(false)}>
               <svg viewBox="0 0 20 20" className="size-4 opacity-70" aria-hidden>
                 <rect x="2.5" y="4" width="15" height="12" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5" />

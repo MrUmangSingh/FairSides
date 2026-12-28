@@ -10,9 +10,10 @@ Built in phases from `docs/football_team_balancer_plan.md`.
 ```bash
 npm install
 npm run dev         # http://localhost:3000
-npm test            # balancing, odd-player modes, pins, rotation and formation tests
+npm test            # balancing, odd-player modes, pins, rotation, formation, training and coach tests
 npm run db:migrate  # apply supabase/migrations to the database
-npm run db:test     # check the database's access rules (runs in a rolled-back transaction)
+npm run db:test     # check the database's access rules (runs in a rolled-back transaction, about 3 minutes)
+npm run db:test:training  # the same for training and the coach (about 20 seconds)
 ```
 
 ## Accounts and shared matches (Supabase)
@@ -39,17 +40,34 @@ Authentication → Sign In / Providers:
 - **Email link** is on by default, but Supabase's built-in mail only delivers to the project's
   own team members and is rate-limited, so it is for testing only.
 
+## The coach's chat (GPT-4.1 on Azure)
+
+The training plan at `/coach` needs no settings. The chat under it needs three more, in
+`.env.local` and on Vercel. Without all three, or in local mode, the chat isn't shown.
+
+```
+AZURE_OPENAI_ENDPOINT=https://<your-resource>.openai.azure.com
+AZURE_OPENAI_API_KEY=...       # server only; never sent to the browser
+AZURE_OPENAI_DEPLOYMENT=...    # the deployment's name, not the model's
+```
+
+They are read when the site is built, so redeploy after changing them. GPT-4.1 mini works too, for
+less money and with rougher answers. Azure retires both on 14 April 2027. Before then, deploy another model and change `AZURE_OPENAI_DEPLOYMENT`.
+
 ## Where things are
 
 | Path | What |
 |---|---|
 | `src/lib/domain/` | Pure logic: ratings, the balancing algorithm, odd-player modes, best swap, sub rotation, formations |
 | `src/lib/store.ts` | The data layer the screens use: state, actions, and background saving |
-| `src/lib/cloud.ts` | Everything that talks to Supabase |
+| `src/lib/cloud.ts` | Profiles, matches and sign-in through Supabase |
+| `src/lib/training-store.ts` | Training setup and finished sessions, kept apart from the main store |
+| `src/lib/coach-prompt.ts` | What the coach is told, what it accepts, and how its replies are read |
+| `src/app/api/coach/` | The chat endpoint: checks the sign-in and the daily limit, then streams from Azure |
 | `src/components/` | 3D pitch, team editor (drag and drop), rating panel, balance meter, player card |
 | `src/app/` | Screens: landing, profile, matches, create match, match page |
 | `supabase/migrations/` | Database schema, access rules and the sample players |
-| `scripts/` | `migrate.mjs` and `test-rls.cjs` |
+| `scripts/` | `migrate.mjs` and the database tests |
 
 ## Phase status
 
@@ -80,7 +98,8 @@ Authentication → Sign In / Providers:
   player can't undo it. "Only this match" keeps a change to one match; "Use their own" forgets
   the saved rating. After locking the teams the host can still rate how people played; that only
   sets how they start next time, and the match keeps the ratings its teams were picked on.
-  `npm run db:test -- --pending` tries unapplied migrations inside the rolled-back test.
+  `npm run db:test -- --pending` tries unapplied migrations inside the rolled-back test. The live app
+  can be kept waiting while that runs, so use the shorter `db:test:training` where it covers the change.
 - **Full time (done):** the referee or the host ends a match once its teams are locked and it has
   kicked off. The score starts from the goals recorded and can go up for any that were missed, but
   not below them. Ending stops the clock and fixes the goals and cards; the match page then shows
@@ -96,6 +115,14 @@ Authentication → Sign In / Providers:
   removes them, or the match is cancelled. The next referee can resume it.
 - **Cancelled matches:** they stay in the match list, marked as cancelled, for the people who were in
   them until the match's time has passed.
+- **Coach (added on request):** `/coach` turns a player's card into a weekly training plan. It ranks
+  skills by how much they count for the position and how much room is left, then fills each session
+  with a warm-up, drills, strength work and a cool-down that suit the time, place and company the
+  player picked (`src/lib/domain/training.ts`, `drills.ts`). Drills play in 3D
+  (`drill-scenes.ts` holds who runs where). Finished sessions are saved to the account and keep the
+  drills they were done with. The chat allows 20 messages a day for each player and 300 for the whole
+  site, counted by `use_coach` in the database (`supabase/migrations/0008_training.sql`). The
+  player's name, email and id are never sent to Azure.
 - **Host changes are for the host:** the app shows the list to the host only. The plan had players
   seeing it too.
 - **Not done from the plan's Phase 2 list:** dragging players in the 3D view (the editor below it

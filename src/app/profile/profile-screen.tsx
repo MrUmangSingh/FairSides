@@ -111,6 +111,10 @@ function CardReveal({ me, returnTo, onEdit }: { me: Player; returnTo: string | n
             <Link href={returnTo} className="btn" onClick={forgetReturn}>
               Create your match
             </Link>
+          ) : returnTo === "/coach" ? (
+            <Link href={returnTo} className="btn" onClick={forgetReturn}>
+              See your training plan
+            </Link>
           ) : returnTo ? (
             <Link href={returnTo} className="btn" onClick={forgetReturn}>
               Back to the match
@@ -118,6 +122,11 @@ function CardReveal({ me, returnTo, onEdit }: { me: Player; returnTo: string | n
           ) : (
             <Link href="/matches" className="btn">
               Find a match
+            </Link>
+          )}
+          {returnTo === "/coach" ? null : (
+            <Link href="/coach" className="btn btn-line">
+              See your training plan
             </Link>
           )}
           <button type="button" className="btn btn-line" onClick={onEdit}>
